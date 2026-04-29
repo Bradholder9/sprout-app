@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { Link } from "wouter";
+import { Link, useLocation } from "wouter";
 import { useListPlants, getListPlantsQueryKey } from "@workspace/api-client-react";
 import type { Plant } from "@workspace/api-client-react";
 import BottomNav from "@/components/BottomNav";
@@ -10,16 +10,16 @@ type Filter = typeof filters[number];
 
 function taskTypeIcon(type: string) {
   switch (type) {
-    case "watering": return <Droplets size={12} className="text-blue-500" />;
-    case "fertilizing": return <Sprout size={12} className="text-amber" />;
-    case "pruning": return <Scissors size={12} className="text-forest-mid" />;
+    case "watering": return <Droplets size={12} className="text-[#5aaac4]" />;
+    case "fertilizing": return <Sprout size={12} className="text-[#d4a853]" />;
+    case "pruning": return <Scissors size={12} className="text-forest" />;
     default: return <Calendar size={12} className="text-sage" />;
   }
 }
 
 function PlantFallback() {
   return (
-    <div className="w-full h-full flex items-center justify-center bg-sage-light">
+    <div className="w-full h-full flex items-center justify-center bg-[#e8f0e8]">
       <Leaf size={32} className="text-sage" />
     </div>
   );
@@ -60,6 +60,26 @@ function PlantCard({ plant }: { plant: Plant }) {
   );
 }
 
+function AddPlantCard() {
+  const [, navigate] = useLocation();
+  return (
+    <div
+      onClick={() => navigate("/add-plant")}
+      className="cursor-pointer rounded-2xl flex flex-col items-center justify-center gap-1 active:scale-[0.98] transition-transform"
+      style={{
+        background: "#f5f0e8",
+        border: "1.5px dashed #8aab8c",
+        borderRadius: "16px",
+        minHeight: "185px",
+      }}
+      data-testid="add-plant-card"
+    >
+      <span className="font-serif font-medium text-[28px] text-sage leading-none">+</span>
+      <span className="font-sans text-[13px] text-sage mt-1">Add a plant</span>
+    </div>
+  );
+}
+
 export default function Garden() {
   const [activeFilter, setActiveFilter] = useState<Filter>("All");
 
@@ -77,7 +97,7 @@ export default function Garden() {
   return (
     <div className="min-h-[100dvh] bg-cream pb-20 max-w-[480px] mx-auto">
       <div className="px-5 pt-6 pb-4">
-        <h1 className="font-serif font-semibold text-[26px] text-forest">My Garden</h1>
+        <h1 className="font-serif font-semibold text-[28px] text-forest">Your Garden</h1>
       </div>
 
       {/* Filter chips */}
@@ -103,20 +123,21 @@ export default function Garden() {
         {isLoading ? (
           <div className="grid grid-cols-2 gap-3">
             {[1, 2, 3, 4].map((i) => (
-              <div key={i} className="h-[200px] bg-parchment border border-border-color rounded-2xl animate-pulse" />
+              <div key={i} className="h-[185px] bg-parchment border border-border-color rounded-2xl animate-pulse" />
             ))}
-          </div>
-        ) : !plants || plants.length === 0 ? (
-          <div className="flex flex-col items-center gap-3 py-16 text-center">
-            <Leaf size={48} className="text-sage" />
-            <p className="font-serif font-medium text-lg text-forest">No plants yet</p>
-            <p className="font-sans text-sm text-sage">Add your first plant to get started.</p>
           </div>
         ) : (
           <div className="grid grid-cols-2 gap-3">
-            {plants.map((plant) => (
+            {(plants ?? []).map((plant) => (
               <PlantCard key={plant.id} plant={plant} />
             ))}
+            <AddPlantCard />
+          </div>
+        )}
+
+        {!isLoading && (!plants || plants.length === 0) && (
+          <div className="text-center pt-6 pb-2">
+            <p className="font-sans text-sm text-sage">No plants yet — add one above to get started.</p>
           </div>
         )}
       </div>

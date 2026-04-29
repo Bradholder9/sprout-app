@@ -1,0 +1,364 @@
+# Replit Fix Prompt — Sprout v1.1
+
+## Apply all of these fixes in the order listed below.
+
+-----
+
+## 🔴 CRITICAL FIXES
+
+### Fix 1 — Blue chip colour (global CSS fix)
+
+Find every instance of the attribute chips (Full Sun, Low Water, Shrub, Perennial, Full sun, Partial, Shade, Low, Medium, High when displayed as read-only badges on the plant profile and garden cards).
+
+Every chip must use:
+
+- Background: `#e8f0e8`
+- Text colour: `#8aab8c`
+- Font: DM Sans 500 12px
+- Border-radius: fully rounded (999px)
+- Padding: 4px 12px
+- No border
+
+Remove all blue fill variants entirely. This is a global change — search for any `background: #` value that is a blue tone on these components and replace with the above. There should be zero blue anywhere in the app except the water drop icon fill (`#5aaac4`) on task cards.
+
+-----
+
+### Fix 2 — Discover page (replace “Coming soon” with live seasonal tips)
+
+Replace the current static “Coming soon” placeholder with a real, AI-generated seasonal tips page. Here’s exactly how to build it:
+
+**When the user opens the Discover tab:**
+
+1. Make a Claude API call using the user’s stored `climate_profile` and today’s date
+1. Show a loading state while it generates: pulsing leaf icon + “Finding what’s growing in Zone [X] right now…” in DM Sans 14px sage
+1. Display the generated content as tip cards
+
+**Claude API call for Discover:**
+
+```javascript
+// System prompt:
+"You are a master gardener giving personalised seasonal advice. 
+Return only valid JSON, no markdown, no preamble."
+
+// User prompt:
+`Today is ${today}. The current month is ${currentMonth}. 
+The user's climate profile is: ${JSON.stringify(climateProfile)}.
+The user's plants are: ${plantNames.join(', ')}.
+
+Generate 5 seasonal gardening tips that are:
+- Specific to this climate zone and current month
+- Actionable this week, not generic advice
+- A mix of: things to do now, things to watch for, and one encouraging observation about the season
+
+Return this exact JSON:
+{
+  "season_greeting": "A warm one-sentence observation about what's happening in the garden right now in this zone and month",
+  "tips": [
+    {
+      "emoji": "single relevant emoji",
+      "title": "Short tip title, 4-6 words",
+      "body": "2-3 sentence actionable tip specific to this zone and season",
+      "urgency": "one of: this_week, this_month, just_so_you_know"
+    }
+  ]
+}`
+```
+
+**Discover page layout:**
+
+Header area (no card, on cream background):
+
+- “Discover” in Playfair Display 600 28px forest
+- Season greeting text below in DM Sans 400 14px sage italic (the AI-generated `season_greeting`)
+- Zone pill: same styling as the home screen climate pill (dark forest bg, sage-light text) showing “Zone [X] · [Month]”
+
+Tip cards (stacked, full width, 12px gap):
+
+- White background `#fff`, 1px border `#e8e4de`, 16px border-radius, 16px padding
+- Top row: emoji in a 36×36px sage-light `#e8f0e8` rounded square (10px border-radius) left-aligned + urgency badge right-aligned
+  - Urgency badge styles:
+    - `this_week` → terracotta bg `#fdf0e8`, terracotta text `#c4622d`, text: “This week”
+    - `this_month` → sage-light bg `#e8f0e8`, sage text `#8aab8c`, text: “This month”
+    - `just_so_you_know` → no badge, just leave space empty
+- Tip title: DM Sans 500 14px forest, margin-top 10px
+- Tip body: DM Sans 400 13px sage, line-height 1.6, margin-top 4px
+
+Below the 5 tip cards, add a small refresh row:
+
+- Centred, DM Sans 12px sage: “Tips refresh weekly · Tailored to Zone [X]”
+- Small refresh icon (Lucide RotateCw, 12px, sage) left of text
+
+Cache the Discover response in the user’s session so it doesn’t re-call the API every time they switch tabs. Regenerate once per day maximum.
+
+-----
+
+### Fix 3 — Seasonal schedule not populating (“No seasonal schedule available yet”)
+
+Debug and fix the seasonal tasks data pipeline:
+
+1. Check the Claude schedule generation response for the Oriental Poppy — log the full raw JSON response to the server console and verify that `seasonal_tasks` is a non-empty array in the response
+1. If the array is empty: the schedule generation prompt needs strengthening. Add this line to the schedule generation system prompt: “Always generate at least 4 seasonal_tasks entries for every plant, even low-maintenance ones. Seasonal tasks are critical for outdoor plants.”
+1. If the array is populated but not displaying: the rendering logic on the Seasonal tab is not reading the data correctly. Fix the tab content renderer to correctly map over `schedule.seasonal_tasks` grouped by month.
+1. After fixing, delete and re-add the Oriental Poppy to regenerate its schedule with the fixed prompt. Verify the Seasonal tab now shows tasks.
+1. Apply the same fix verification to Creeping Thyme.
+
+-----
+
+## 🟡 HIGH PRIORITY FIXES
+
+### Fix 4 — Weekly strip contrast and readability
+
+Current issue: day circles are very faint, past completed days look identical to future empty days.
+
+Apply these exact states:
+
+**Past completed days** (any day before today where at least one task was completed):
+
+- Filled circle: forest `#1a3a2a` background
+- White SVG checkmark inside (simple ✓ path, stroke white, stroke-width 1.5)
+- Label below: DM Sans 8px sage “done”
+
+**Past days with no tasks / no completions:**
+
+- Filled circle: `#e8e4de` background
+- No icon inside
+- No label
+
+**Today:**
+
+- Filled circle: terracotta `#c4622d` background
+- White task count number inside, DM Sans 500 11px
+- “today” label below in terracotta `#c4622d` DM Sans 8px
+
+**Future days with tasks:**
+
+- Border-only circle: 1.5px border `#8aab8c`
+- Task count number inside in sage `#8aab8c`, DM Sans 500 11px
+- Small label below: “[N] tasks” DM Sans 8px sage
+
+**Future days with no tasks:**
+
+- Border-only circle: 1px border `#e8e4de`
+- Empty inside
+- No label
+
+-----
+
+### Fix 5 — Truncate task card detail text
+
+On the home screen task cards, truncate the detail/description text to a maximum of 2 lines using CSS:
+
+```css
+.task-detail {
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+```
+
+After the truncated text, if the full text is longer than 2 lines, show a tappable “More” link in sage `#8aab8c` DM Sans 12px that expands the card inline to show the full text. “Less” collapses it again. No navigation — expand/collapse in place.
+
+-----
+
+### Fix 6 — Add inline “Add plant” card to garden grid
+
+At the end of the plant cards in the garden grid, add a lightweight invitation card:
+
+- Same dimensions as a plant card (matching the grid)
+- Cream background `#f5f0e8`
+- Dashed border: 1.5px dashed `#8aab8c`
+- 16px border-radius
+- Content centred vertically and horizontally:
+  - “+” in Playfair Display 500 28px sage `#8aab8c`
+  - “Add a plant” DM Sans 400 13px sage, margin-top 4px
+- On tap: navigates to the Add Plant flow (same as the bottom nav + button)
+- This card always appears as the last item in the grid regardless of filter state
+
+-----
+
+### Fix 7 — Frost alert callout colour correction
+
+On the plant profile screen, the frost alert callout box is rendering with a blue tint. Change to:
+
+- Background: `#fdf0dc` (warm amber)
+- Left border: 3px solid `#d4922a` (amber)
+- Border-radius: 10px
+- Padding: 14px 16px
+- Keep the ❄️ emoji — it works as the icon even with a warm background
+- Alert text colour: `#8a5e1a` (amber-dark), DM Sans 400 13px, line-height 1.6
+
+Apply this same amber styling to ALL warning/alert callout boxes throughout the app. There should be no blue-tinted callout boxes anywhere.
+
+-----
+
+### Fix 8 — Active tab indicator on plant profile
+
+The Watering / Feeding / Pruning / Seasonal tab bar needs a stronger active state:
+
+- Active tab: forest `#1a3a2a` text, DM Sans 500 13px, 2px solid underline in terracotta `#c4622d` (not forest — the terracotta makes it pop more)
+- Inactive tabs: sage `#8aab8c` text, DM Sans 400 13px, no underline
+- The underline should be flush to the bottom of the tab bar with no gap
+- Tab bar itself has a bottom border of 1px `#e8e4de` running full width behind the tabs
+
+-----
+
+### Fix 9 — Greeting punctuation and spacing
+
+Two small text fixes on the home screen:
+
+1. Remove the period from the greeting. Change “Good morning, Brad.” → “Good morning, Brad” and “Good afternoon, Brad.” → “Good afternoon, Brad” — no terminal punctuation on the greeting line.
+1. Add `margin-top: 20px` to the “Today” section header so there is clear breathing room between the bottom of the weekly strip and the start of the task list. Currently they’re too close together and the visual separation is unclear.
+
+-----
+
+### Fix 10 — Location screen duplicate heading
+
+On the “Where does it live?” screen:
+
+- Remove the navigation bar title (“Where does it live?”) — the back arrow `<` can remain but the title text in the nav bar should be removed
+- Keep only the large page heading “Where does this plant live?” in Playfair Display 600 24px forest
+- This eliminates the awkward duplication of the same question twice on one screen
+
+Also: make the Container option card span the full width of the grid instead of sitting half-width alone on a third row. Change the grid layout so it renders: Indoor + Outdoor / Greenhouse + Raised bed / Container (full width). Container full-width card should be the same height (70px) as the other cards.
+
+-----
+
+### Fix 11 — Add Plant screen improvements
+
+Three changes to the “Add a plant” screen:
+
+**1. Page heading — give it personality**
+Change the heading from “Add a plant” to “New arrival 🌱”
+Font: Playfair Display 600 28px forest (matching the home screen greeting scale)
+
+**2. Upload area — make it bigger**
+Increase the upload/photo area minimum height from ~140px to 220px. The dashed border and photo preview should fill this space. When a photo is loaded, the image should fill the full 220px at object-fit cover.
+
+**3. Add explainer text below the upload area**
+Directly below the upload zone (before the “Read this tag →” button), add:
+
+- DM Sans 12px sage italic: “The plastic or paper label that came with your plant from the nursery”
+- This is the single most important line of copy to add — it eliminates the biggest potential user confusion about what to photograph
+
+-----
+
+### Fix 12 — Confirm screen copy and form polish
+
+**1. Page title**
+Change “Confirm details” → “Does this look right?” in Playfair Display 600 22px forest
+
+**2. Unselected segment borders**
+The segmented controls (Full sun / Partial / Shade and Low / Medium / High) currently show unselected options with no visible border. Add to all unselected segment options:
+
+- Border: 1px solid `#e8e4de`
+- Background: `#fff`
+- So the full control reads as a unified bordered group
+
+**3. Type selector**
+Replace the native browser `<select>` dropdown for plant type with a horizontally scrollable set of pill chips:
+Annual · Perennial · Shrub · Tree · Vegetable · Herb · Fruit · Houseplant · Succulent · Fern · Other
+
+Pill chip styles:
+
+- Unselected: white bg, 1px border `#e8e4de`, DM Sans 400 13px forest, 8px 14px padding, fully rounded
+- Selected: forest bg `#1a3a2a`, white text, DM Sans 500 13px
+- Horizontal scroll with `overflow-x: auto`, `white-space: nowrap`, `-webkit-overflow-scrolling: touch`
+- Hide scrollbar visually but keep scroll functional
+
+-----
+
+### Fix 13 — Garden screen rename
+
+Change the page title from “My Garden” to “Your Garden” — Playfair Display 600 28px forest. Small copy change, consistent with the warm second-person voice used throughout the app.
+
+-----
+
+## 🟢 POLISH FIXES
+
+### Fix 14 — Streak copy tuning by streak length
+
+Update the streak card copy dynamically based on streak count:
+
+- Streak = 0: “Start your streak today — check off your first task”
+- Streak = 1: “You’re off to a great start 🌱” / “Complete a task tomorrow to keep it going”
+- Streak 2–6: “You’re building momentum 🔥” / “You haven’t missed a task in [N] days”
+- Streak 7–13: “One week strong 💪” / “Your garden is loving the consistency”
+- Streak 14–29: “Two weeks without missing a beat” / “Your plants can tell the difference”
+- Streak 30+: “A month of showing up for your garden 🏆” / “[N] days and counting”
+
+The right-aligned label stays “Day streak” throughout. Only the left-side descriptive copy changes.
+
+-----
+
+### Fix 15 — Add garden stats to top of Settings screen
+
+At the very top of the Settings screen, above the “YOUR GARDEN” section label, add a stats row on the cream background:
+
+Three stat items in a horizontal flex row, evenly spaced:
+Each stat item:
+
+- Number: Playfair Display 500 22px forest
+- Label: DM Sans 400 11px sage, margin-top 2px
+
+Stats to show:
+
+- “[N] plants” — count of user’s plants
+- “[N] day streak” — current streak from streaks table
+- “[N] growing days” — from climate_profile.growing_season_days
+
+No card wrapper — sits directly on the cream background with 20px padding, 24px margin-bottom before the first section label.
+
+-----
+
+### Fix 16 — Separate Sign out from account card
+
+Currently Sign out sits inside the same card as the email address. Separate it:
+
+- Remove Sign out from the account card
+- Account card now shows only the email address row (or a “Change email” option)
+- Below the account card, add a standalone Sign out row: no card background, no border, just the text “Sign out” in terracotta `#c4622d` DM Sans 500 14px, 16px left padding, 16px top and bottom padding, full tap width
+- This reduces accidental taps and visually separates a destructive action from account info
+
+-----
+
+## Build order for this fix pass
+
+Apply in this exact sequence to avoid cascading issues:
+
+1. Global chip colour fix (Fix 1) — affects multiple screens
+1. Frost alert + callout colour fix (Fix 7) — affects profile screen
+1. Active tab indicator (Fix 8) — affects profile screen
+1. Discover page rebuild (Fix 2) — new feature, self-contained
+1. Seasonal schedule debug (Fix 3) — data layer fix
+1. Weekly strip contrast (Fix 4) — home screen component
+1. Task card truncation (Fix 5) — home screen component
+1. Greeting punctuation + spacing (Fix 9) — home screen copy
+1. Add plant screen (Fix 11) — add flow
+1. Confirm screen (Fix 12) — add flow
+1. Location screen (Fix 10) — add flow
+1. Garden grid inline add card (Fix 6) — garden screen
+1. Garden screen rename (Fix 13) — garden screen
+1. Polish: streak copy (Fix 14), settings stats (Fix 15), sign out separation (Fix 16)
+
+-----
+
+## Verification checklist after applying all fixes
+
+- [ ] Zero blue chips anywhere in the app — all attribute chips are sage-light/sage
+- [ ] Discover tab shows real AI-generated seasonal tips, not “Coming soon”
+- [ ] Oriental Poppy and Creeping Thyme both have populated Seasonal tab content
+- [ ] Weekly strip: completed days show solid forest + checkmark, today is terracotta, future days show task count with visible sage border
+- [ ] Task card descriptions truncate at 2 lines with expandable “More” tap
+- [ ] Garden grid ends with a dashed “Add a plant” invitation card
+- [ ] Frost alert and all warning boxes are amber `#fdf0dc` with amber left border — no blue tints
+- [ ] Active care tab has terracotta underline, visibly distinct from inactive tabs
+- [ ] Greeting has no terminal period
+- [ ] 20px spacing between weekly strip and Today section header
+- [ ] Location screen has no duplicate heading, Container card is full width
+- [ ] Add plant screen heading is “New arrival 🌱”, upload area is 220px, explainer copy is present
+- [ ] Confirm screen heading is “Does this look right?”, type selector uses pill chips, segments have borders
+- [ ] Garden screen title is “Your Garden”
+- [ ] Streak copy is dynamic by streak length
+- [ ] Settings shows garden stats row at top
+- [ ] Sign out is a standalone row below the account card

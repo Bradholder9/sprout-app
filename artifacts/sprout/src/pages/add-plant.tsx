@@ -17,16 +17,19 @@ import { Camera, Search, ChevronLeft, Leaf } from "lucide-react";
 import UpgradeModal from "@/components/UpgradeModal";
 
 const LOCATION_TYPES = [
-  { value: "indoor", label: "Indoor", icon: "🏠" },
-  { value: "outdoor", label: "Outdoor", icon: "🌿" },
-  { value: "greenhouse", label: "Greenhouse", icon: "🌱" },
-  { value: "raised_bed", label: "Raised bed", icon: "🪴" },
-  { value: "container", label: "Container", icon: "🫙" },
+  { value: "indoor",    label: "Indoor",     icon: "🏠" },
+  { value: "outdoor",   label: "Outdoor",    icon: "🌿" },
+  { value: "greenhouse",label: "Greenhouse", icon: "🌱" },
+  { value: "raised_bed",label: "Raised bed", icon: "🪴" },
+  { value: "container", label: "Container",  icon: "🫙" },
 ];
 
-const SUN_OPTS = ["Full sun", "Partial", "Shade"];
+const SUN_OPTS   = ["Full sun", "Partial", "Shade"];
 const WATER_OPTS = ["Low", "Medium", "High"];
-const PLANT_TYPES = ["Annual", "Perennial", "Shrub", "Tree", "Herb", "Vegetable", "Succulent", "Tropical", "Other"];
+const PLANT_TYPES = [
+  "Annual","Perennial","Shrub","Tree","Vegetable",
+  "Herb","Fruit","Houseplant","Succulent","Fern","Other",
+];
 
 function LeafLoader({ message, subtitle }: { message: string; subtitle?: string }) {
   return (
@@ -52,7 +55,7 @@ export default function AddPlant() {
   const [tagPreview, setTagPreview] = useState<string | null>(null);
   const [tagBase64, setTagBase64] = useState<string | null>(null);
   const [tagMime, setTagMime] = useState<string>("image/jpeg");
-  const [extractedData, setExtractedData] = useState<ExtractedPlantData | null>(null);
+  const [, setExtractedData] = useState<ExtractedPlantData | null>(null);
   const [showSearch, setShowSearch] = useState(false);
   const tagInputRef = useRef<HTMLInputElement>(null);
 
@@ -71,7 +74,6 @@ export default function AddPlant() {
 
   // Step C
   const [locationType, setLocationType] = useState("");
-  const [createdPlantId, setCreatedPlantId] = useState<number | null>(null);
 
   const { mutate: extractTag, isPending: extracting } = useExtractTag();
   const { mutate: uploadTag, isPending: uploadingTag } = useUploadTagPhoto();
@@ -82,8 +84,7 @@ export default function AddPlant() {
 
   const handleTagPhoto = async (file: File) => {
     const compressed = await compressImage(file);
-    const previewUrl = URL.createObjectURL(file);
-    setTagPreview(previewUrl);
+    setTagPreview(URL.createObjectURL(file));
     setTagBase64(compressed.imageBase64);
     setTagMime(compressed.mimeType);
   };
@@ -145,7 +146,6 @@ export default function AddPlant() {
         },
         {
           onSuccess: (plant) => {
-            setCreatedPlantId(plant.id);
             setGeneratingSchedule(true);
             generateSchedule(
               { plantId: plant.id },
@@ -203,17 +203,20 @@ export default function AddPlant() {
     }
   };
 
-  const climate = null as null | { zone: string };
-
   const isWorking = extracting || uploadingTag || uploadingPlant || creatingPlant || generatingSchedule;
 
   if (generatingSchedule) {
-    return <LeafLoader message="Building your schedule..." subtitle={climate ? `Tailoring it to ${climate.zone}...` : "This just takes a moment..."} />;
+    return <LeafLoader message="Building your schedule…" subtitle="This just takes a moment…" />;
+  }
+  if (extracting) {
+    return <LeafLoader message="Reading your tag…" />;
   }
 
-  if (extracting) {
-    return <LeafLoader message="Reading your tag..." />;
-  }
+  /* ---- shared page header ---- */
+  const stepTitle =
+    step === "A" ? "New arrival 🌱" :
+    step === "B" ? "Does this look right?" :
+    "Where does it live?";
 
   return (
     <div className="min-h-[100dvh] bg-cream pb-20 max-w-[480px] mx-auto">
@@ -230,21 +233,23 @@ export default function AddPlant() {
             <ChevronLeft size={24} className="text-forest" />
           </button>
         )}
-        <h1 className="font-serif font-semibold text-xl text-forest">
-          {step === "A" ? "Add a plant" : step === "B" ? "Confirm details" : "Where does it live?"}
+        <h1 className="font-serif font-semibold text-[28px] text-forest leading-tight">
+          {stepTitle}
         </h1>
       </div>
 
-      {/* Step A: Tag upload */}
+      {/* ── Step A: Tag upload ── */}
       {step === "A" && (
-        <div className="px-5 flex flex-col gap-5">
+        <div className="px-5 flex flex-col gap-4">
+          {/* Upload zone — 220px tall */}
           <div
-            className="w-full h-40 rounded-2xl border-2 border-dashed border-sage flex flex-col items-center justify-center gap-2 cursor-pointer bg-cream active:bg-sage-light transition-colors"
+            className="w-full rounded-2xl border-2 border-dashed border-sage flex flex-col items-center justify-center gap-2 cursor-pointer bg-cream active:bg-[#e8f0e8] transition-colors overflow-hidden"
+            style={{ minHeight: "220px" }}
             onClick={() => tagInputRef.current?.click()}
             data-testid="tag-upload-area"
           >
             {tagPreview ? (
-              <img src={tagPreview} alt="Tag preview" className="h-full w-full object-cover rounded-2xl" />
+              <img src={tagPreview} alt="Tag preview" className="w-full h-full object-cover" style={{ minHeight: "220px" }} />
             ) : (
               <>
                 <Camera size={32} className="text-sage" />
@@ -260,6 +265,11 @@ export default function AddPlant() {
             className="hidden"
             onChange={(e) => { const f = e.target.files?.[0]; if (f) handleTagPhoto(f); }}
           />
+
+          {/* Explainer copy */}
+          <p className="font-sans text-[12px] text-sage italic -mt-2">
+            The plastic or paper label that came with your plant from the nursery
+          </p>
 
           {tagPreview && (
             <button
@@ -282,7 +292,7 @@ export default function AddPlant() {
               <Search size={18} className="text-sage shrink-0" />
               <input
                 type="text"
-                placeholder="Search by plant name..."
+                placeholder="Search by plant name…"
                 className="flex-1 font-sans text-sm text-forest outline-none bg-transparent placeholder-sage"
                 value={commonName}
                 onChange={(e) => setCommonName(e.target.value)}
@@ -302,16 +312,17 @@ export default function AddPlant() {
         </div>
       )}
 
-      {/* Step B: Confirm */}
+      {/* ── Step B: Confirm details ── */}
       {step === "B" && (
         <div className="px-5 flex flex-col gap-4">
           {tagPreview && (
-            <div className="w-full h-[180px] rounded-xl overflow-hidden">
+            <div className="w-full rounded-xl overflow-hidden" style={{ height: "180px" }}>
               <img src={tagPreview} alt="Plant tag" className="w-full h-full object-cover" />
             </div>
           )}
 
           <div className="flex flex-col gap-3">
+            {/* Plant name */}
             <div>
               <label className="font-sans text-[11px] text-sage uppercase tracking-wide">Plant name</label>
               <input
@@ -322,6 +333,8 @@ export default function AddPlant() {
                 data-testid="common-name-input"
               />
             </div>
+
+            {/* Scientific name */}
             <div>
               <label className="font-sans text-[11px] text-sage uppercase tracking-wide">Scientific name (optional)</label>
               <input
@@ -332,48 +345,87 @@ export default function AddPlant() {
                 data-testid="scientific-name-input"
               />
             </div>
+
+            {/* Type — pill chips (horizontal scroll) */}
             <div>
-              <label className="font-sans text-[11px] text-sage uppercase tracking-wide">Type</label>
-              <select
-                value={plantType}
-                onChange={(e) => setPlantType(e.target.value)}
-                className="w-full px-4 py-3 rounded-xl border border-border-color bg-cream text-forest text-sm font-sans outline-none focus:border-terracotta mt-1"
-                data-testid="plant-type-select"
+              <label className="font-sans text-[11px] text-sage uppercase tracking-wide mb-2 block">Type</label>
+              <div
+                className="flex gap-2 overflow-x-auto pb-1"
+                style={{ WebkitOverflowScrolling: "touch", scrollbarWidth: "none" }}
+                data-testid="plant-type-pills"
               >
-                <option value="">Select type...</option>
-                {PLANT_TYPES.map((t) => <option key={t} value={t.toLowerCase()}>{t}</option>)}
-              </select>
+                {PLANT_TYPES.map((t) => {
+                  const val = t.toLowerCase();
+                  const selected = plantType === val;
+                  return (
+                    <button
+                      key={t}
+                      onClick={() => setPlantType(selected ? "" : val)}
+                      className={`shrink-0 px-[14px] py-2 rounded-full font-sans text-[13px] transition-colors whitespace-nowrap ${
+                        selected
+                          ? "bg-forest text-cream font-medium"
+                          : "bg-white border border-[#e8e4de] text-forest"
+                      }`}
+                      data-testid={`type-${val}`}
+                    >
+                      {t}
+                    </button>
+                  );
+                })}
+              </div>
             </div>
+
+            {/* Sun requirements */}
             <div>
               <label className="font-sans text-[11px] text-sage uppercase tracking-wide mb-2 block">Sun requirements</label>
               <div className="flex gap-2">
-                {SUN_OPTS.map((opt) => (
-                  <button
-                    key={opt}
-                    onClick={() => setSunReq(opt.toLowerCase().replace(" ", "_"))}
-                    className={`flex-1 py-2 rounded-lg font-sans text-sm transition-colors ${sunReq === opt.toLowerCase().replace(" ", "_") ? "bg-forest text-cream" : "border border-border-color text-sage"}`}
-                    data-testid={`sun-${opt.toLowerCase()}`}
-                  >
-                    {opt}
-                  </button>
-                ))}
+                {SUN_OPTS.map((opt) => {
+                  const val = opt.toLowerCase().replace(" ", "_");
+                  const selected = sunReq === val;
+                  return (
+                    <button
+                      key={opt}
+                      onClick={() => setSunReq(selected ? "" : val)}
+                      className={`flex-1 py-2 rounded-lg font-sans text-sm transition-colors ${
+                        selected
+                          ? "bg-forest text-cream"
+                          : "bg-white border border-[#e8e4de] text-forest"
+                      }`}
+                      data-testid={`sun-${opt.toLowerCase()}`}
+                    >
+                      {opt}
+                    </button>
+                  );
+                })}
               </div>
             </div>
+
+            {/* Water needs */}
             <div>
               <label className="font-sans text-[11px] text-sage uppercase tracking-wide mb-2 block">Water needs</label>
               <div className="flex gap-2">
-                {WATER_OPTS.map((opt) => (
-                  <button
-                    key={opt}
-                    onClick={() => setWaterNeeds(opt.toLowerCase())}
-                    className={`flex-1 py-2 rounded-lg font-sans text-sm transition-colors ${waterNeeds === opt.toLowerCase() ? "bg-forest text-cream" : "border border-border-color text-sage"}`}
-                    data-testid={`water-${opt.toLowerCase()}`}
-                  >
-                    {opt}
-                  </button>
-                ))}
+                {WATER_OPTS.map((opt) => {
+                  const val = opt.toLowerCase();
+                  const selected = waterNeeds === val;
+                  return (
+                    <button
+                      key={opt}
+                      onClick={() => setWaterNeeds(selected ? "" : val)}
+                      className={`flex-1 py-2 rounded-lg font-sans text-sm transition-colors ${
+                        selected
+                          ? "bg-forest text-cream"
+                          : "bg-white border border-[#e8e4de] text-forest"
+                      }`}
+                      data-testid={`water-${opt.toLowerCase()}`}
+                    >
+                      {opt}
+                    </button>
+                  );
+                })}
               </div>
             </div>
+
+            {/* Care notes */}
             <div>
               <label className="font-sans text-[11px] text-sage uppercase tracking-wide">Care notes (optional)</label>
               <textarea
@@ -381,21 +433,23 @@ export default function AddPlant() {
                 onChange={(e) => setCareNotes(e.target.value)}
                 rows={2}
                 className="w-full px-4 py-3 rounded-xl border border-border-color bg-cream text-forest text-sm font-sans outline-none focus:border-terracotta mt-1 resize-none"
-                placeholder="Any notes from the tag..."
+                placeholder="Any notes from the tag…"
                 data-testid="care-notes-input"
               />
             </div>
           </div>
 
+          {/* Plant photo upload */}
           <div className="border-t border-border-color pt-4">
-            <p className="font-serif font-medium text-base text-forest mb-3">Now, show us your plant</p>
+            <p className="font-serif font-medium text-base text-forest mb-3">Show us your plant</p>
             <div
-              className="w-full h-28 rounded-xl border-2 border-dashed border-sage flex flex-col items-center justify-center gap-2 cursor-pointer bg-cream"
+              className="w-full rounded-xl border-2 border-dashed border-sage flex flex-col items-center justify-center gap-2 cursor-pointer bg-cream overflow-hidden"
+              style={{ minHeight: "120px" }}
               onClick={() => plantInputRef.current?.click()}
               data-testid="plant-photo-area"
             >
               {plantPhotoPreview ? (
-                <img src={plantPhotoPreview} alt="Plant" className="w-full h-full object-cover rounded-xl" />
+                <img src={plantPhotoPreview} alt="Plant" className="w-full h-full object-cover" style={{ minHeight: "120px" }} />
               ) : (
                 <>
                   <Camera size={24} className="text-sage" />
@@ -423,7 +477,7 @@ export default function AddPlant() {
           </div>
 
           <button
-            className="w-full h-[52px] rounded-[14px] bg-terracotta text-cream font-sans font-medium text-sm active:scale-[0.97] transition-transform"
+            className="w-full h-[52px] rounded-[14px] bg-terracotta text-cream font-sans font-medium text-sm active:scale-[0.97] transition-transform disabled:opacity-60"
             onClick={() => setStep("C")}
             disabled={!commonName.trim()}
             data-testid="confirm-details"
@@ -433,13 +487,14 @@ export default function AddPlant() {
         </div>
       )}
 
-      {/* Step C: Location */}
+      {/* ── Step C: Location ── */}
       {step === "C" && (
         <div className="px-5 flex flex-col gap-5">
-          <p className="font-serif font-semibold text-[22px] text-forest">Where does this plant live?</p>
+          <p className="font-serif font-semibold text-[24px] text-forest">Where does this plant live?</p>
 
+          {/* 2-column grid, last item (container) spans full width */}
           <div className="grid grid-cols-2 gap-3">
-            {LOCATION_TYPES.map(({ value, label, icon }) => (
+            {LOCATION_TYPES.slice(0, 4).map(({ value, label, icon }) => (
               <button
                 key={value}
                 onClick={() => setLocationType(value)}
@@ -452,6 +507,17 @@ export default function AddPlant() {
                 <span>{label}</span>
               </button>
             ))}
+            {/* Container — full width */}
+            <button
+              onClick={() => setLocationType("container")}
+              className={`col-span-2 h-[70px] rounded-xl flex flex-row items-center justify-center gap-3 font-sans text-sm transition-colors ${
+                locationType === "container" ? "bg-forest text-cream" : "bg-parchment border border-border-color text-forest"
+              }`}
+              data-testid="location-container"
+            >
+              <span className="text-xl">🫙</span>
+              <span>Container</span>
+            </button>
           </div>
 
           <div>

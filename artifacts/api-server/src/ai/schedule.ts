@@ -129,7 +129,7 @@ Return this exact structure with no markdown or preamble:
       },
     ],
     system:
-      "You are a master horticulturalist creating precise, actionable care schedules tailored to specific climates. Return only valid JSON, no markdown, no preamble.",
+      "You are a master horticulturalist creating precise, actionable care schedules tailored to specific climates. Return only valid JSON, no markdown, no preamble. Always generate at least 4 seasonal_tasks entries for every plant, even low-maintenance ones. Seasonal tasks are critical for outdoor plants — include planting dates, dormancy prep, frost protection, and feeding windows specific to the climate zone.",
   });
 
   const text = message.content[0].type === "text" ? message.content[0].text : "";

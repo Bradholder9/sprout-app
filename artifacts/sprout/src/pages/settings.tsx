@@ -1,5 +1,15 @@
 import { useState } from "react";
-import { useGetMe, useUpdateMe, useGenerateClimateProfile, useJoinWaitlist, getGetMeQueryKey } from "@workspace/api-client-react";
+import {
+  useGetMe,
+  useUpdateMe,
+  useGenerateClimateProfile,
+  useJoinWaitlist,
+  useGetStreak,
+  useListPlants,
+  getGetMeQueryKey,
+  getGetStreakQueryKey,
+  getListPlantsQueryKey,
+} from "@workspace/api-client-react";
 import { useQueryClient } from "@tanstack/react-query";
 import { useToast } from "@/hooks/use-toast";
 import { useClerk } from "@clerk/react";
@@ -8,6 +18,8 @@ import { ChevronRight, FlaskConical } from "lucide-react";
 
 export default function Settings() {
   const { data: me, isLoading } = useGetMe({ query: { queryKey: getGetMeQueryKey() } });
+  const { data: streak } = useGetStreak({ query: { queryKey: getGetStreakQueryKey() } });
+  const { data: plants } = useListPlants({}, { query: { queryKey: getListPlantsQueryKey({}) } });
   const queryClient = useQueryClient();
   const { toast } = useToast();
   const { signOut } = useClerk();
@@ -77,19 +89,39 @@ export default function Settings() {
   };
 
   if (isLoading) {
-    return <div className="min-h-[100dvh] bg-cream flex items-center justify-center max-w-[480px] mx-auto">
-      <div className="animate-pulse w-8 h-8 rounded-full bg-sage-light" />
-    </div>;
+    return (
+      <div className="min-h-[100dvh] bg-cream flex items-center justify-center max-w-[480px] mx-auto">
+        <div className="animate-pulse w-8 h-8 rounded-full bg-[#e8f0e8]" />
+      </div>
+    );
   }
+
+  const plantCount = plants?.length ?? 0;
+  const streakDays = streak?.currentStreak ?? 0;
+  const growingDays = (me?.climateProfile as { growingSeasonDays?: number } | null)?.growingSeasonDays ?? 0;
 
   return (
     <div className="min-h-[100dvh] bg-cream pb-24 max-w-[480px] mx-auto">
-      <div className="px-5 pt-6 pb-4">
+      <div className="px-5 pt-6 pb-2">
         <h1 className="font-serif font-semibold text-[26px] text-forest">Settings</h1>
       </div>
 
+      {/* Garden stats row */}
+      <div className="px-5 py-4 mb-2 flex justify-around">
+        {[
+          { value: plantCount, label: "plants" },
+          { value: streakDays, label: "day streak" },
+          { value: growingDays, label: "growing days" },
+        ].map(({ value, label }) => (
+          <div key={label} className="flex flex-col items-center gap-0.5">
+            <span className="font-serif font-medium text-[22px] text-forest">{value}</span>
+            <span className="font-sans text-[11px] text-sage mt-0.5">{label}</span>
+          </div>
+        ))}
+      </div>
+
       <div className="px-5 flex flex-col gap-6">
-        {/* Your garden */}
+        {/* Your Garden */}
         <section>
           <p className="font-sans font-medium text-[11px] text-sage uppercase tracking-wider mb-3">Your Garden</p>
           <div className="bg-parchment rounded-2xl border border-border-color overflow-hidden">
@@ -111,7 +143,7 @@ export default function Settings() {
                     className="px-4 py-2 rounded-lg bg-terracotta text-cream font-sans text-sm disabled:opacity-60"
                     data-testid="save-postal"
                   >
-                    {generatingClimate ? "..." : "Save"}
+                    {generatingClimate ? "…" : "Save"}
                   </button>
                 </div>
               ) : (
@@ -128,9 +160,11 @@ export default function Settings() {
             {me?.climateProfile && (
               <div className="px-4 pb-4 border-t border-border-color pt-3">
                 <p className="font-sans text-[11px] text-sage">
-                  {me.climateProfile.zone} · {me.climateProfile.growingSeasonDays} growing days
+                  {(me.climateProfile as { zone: string }).zone} · {(me.climateProfile as { growingSeasonDays: number }).growingSeasonDays} growing days
                 </p>
-                <p className="font-sans text-[11px] text-sage mt-0.5 italic">{me.climateProfile.climateDescription}</p>
+                <p className="font-sans text-[11px] text-sage mt-0.5 italic">
+                  {(me.climateProfile as { climateDescription: string }).climateDescription}
+                </p>
               </div>
             )}
           </div>
@@ -155,7 +189,7 @@ export default function Settings() {
                 className="px-4 py-2 rounded-lg bg-forest text-cream font-sans text-sm disabled:opacity-60"
                 data-testid="save-notification"
               >
-                {updating ? "..." : "Save"}
+                {updating ? "…" : "Save"}
               </button>
             </div>
           </div>
@@ -164,21 +198,18 @@ export default function Settings() {
         {/* Account */}
         <section>
           <p className="font-sans font-medium text-[11px] text-sage uppercase tracking-wider mb-3">Account</p>
-          <div className="bg-parchment rounded-2xl border border-border-color overflow-hidden">
-            <div className="p-4">
-              <p className="font-sans text-[11px] text-sage uppercase tracking-wide mb-1">Email</p>
-              <p className="font-sans text-sm text-forest">{me?.email ?? "—"}</p>
-            </div>
-            <div className="border-t border-border-color">
-              <button
-                onClick={() => signOut()}
-                className="w-full p-4 text-left font-sans text-sm text-terracotta"
-                data-testid="sign-out"
-              >
-                Sign out
-              </button>
-            </div>
+          <div className="bg-parchment rounded-2xl border border-border-color p-4">
+            <p className="font-sans text-[11px] text-sage uppercase tracking-wide mb-1">Email</p>
+            <p className="font-sans text-sm text-forest">{me?.email ?? "—"}</p>
           </div>
+          {/* Standalone sign-out row */}
+          <button
+            onClick={() => signOut()}
+            className="w-full text-left px-0 py-4 font-sans font-medium text-[14px] text-terracotta"
+            data-testid="sign-out"
+          >
+            Sign out
+          </button>
         </section>
 
         {/* Upgrade (free users) */}
@@ -190,7 +221,7 @@ export default function Settings() {
                 Get unlimited plants, detailed feeding schedules, pruning guides, and seasonal care tips with Sprout Premium.
               </p>
               {waitlistJoined ? (
-                <p className="font-sans text-sm text-forest-mid font-medium">
+                <p className="font-sans text-sm text-forest font-medium">
                   You're on the waitlist! We'll be in touch soon.
                 </p>
               ) : (
@@ -209,13 +240,14 @@ export default function Settings() {
                     className="w-full h-12 rounded-[14px] bg-terracotta text-cream font-sans font-medium text-sm disabled:opacity-60"
                     data-testid="upgrade-submit"
                   >
-                    {joiningWaitlist ? "Joining..." : "Join the waitlist"}
+                    {joiningWaitlist ? "Joining…" : "Join the waitlist"}
                   </button>
                 </form>
               )}
             </div>
           </section>
         )}
+
         {/* Dev Testing */}
         <section>
           <p className="font-sans font-medium text-[11px] text-sage uppercase tracking-wider mb-3 flex items-center gap-1.5">
@@ -224,11 +256,10 @@ export default function Settings() {
           </p>
           <div className="bg-parchment rounded-2xl border border-border-color p-4 flex items-center justify-between gap-4">
             <div>
-              <p className="font-sans text-sm text-forest font-medium">
-                Premium status
-              </p>
+              <p className="font-sans text-sm text-forest font-medium">Premium status</p>
               <p className="font-sans text-xs text-sage mt-0.5">
-                Currently: <span className={me?.isPremium ? "text-terracotta font-medium" : "text-sage"}>
+                Currently:{" "}
+                <span className={me?.isPremium ? "text-terracotta font-medium" : "text-sage"}>
                   {me?.isPremium ? "Premium ✓" : "Free"}
                 </span>
               </p>
@@ -243,7 +274,7 @@ export default function Settings() {
                   : "bg-forest text-cream"
               }`}
             >
-              {togglingPremium ? "..." : me?.isPremium ? "Downgrade" : "Upgrade"}
+              {togglingPremium ? "…" : me?.isPremium ? "Downgrade" : "Upgrade"}
             </button>
           </div>
         </section>

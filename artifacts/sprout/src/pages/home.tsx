@@ -21,20 +21,21 @@ function taskIcon(taskType: string) {
   const base = "w-9 h-9 rounded-[10px] flex items-center justify-center shrink-0";
   switch (taskType) {
     case "watering":
-      return <div className={`${base} bg-water-blue`}><Droplets size={18} className="text-blue-500" /></div>;
+      return <div className={`${base} bg-[#dbeafe]`}><Droplets size={18} className="text-[#5aaac4]" /></div>;
     case "fertilizing":
-      return <div className={`${base} bg-feed-amber`}><Sprout size={18} className="text-amber" /></div>;
+      return <div className={`${base} bg-[#fef3c7]`}><Sprout size={18} className="text-[#d4a853]" /></div>;
     case "pruning":
-      return <div className={`${base} bg-prune-green`}><Scissors size={18} className="text-forest-mid" /></div>;
+      return <div className={`${base} bg-[#e8f0e8]`}><Scissors size={18} className="text-forest" /></div>;
     case "frost_alert":
-      return <div className={`${base} bg-sage-light`}><Snowflake size={18} className="text-sage" /></div>;
+      return <div className={`${base} bg-[#e8f0e8]`}><Snowflake size={18} className="text-sage" /></div>;
     default:
-      return <div className={`${base} bg-sage-light`}><Calendar size={18} className="text-sage" /></div>;
+      return <div className={`${base} bg-[#e8f0e8]`}><Calendar size={18} className="text-sage" /></div>;
   }
 }
 
 function TaskCard({ task, onComplete }: { task: Task; onComplete: (id: number) => void }) {
   const [completing, setCompleting] = useState(false);
+  const [expanded, setExpanded] = useState(false);
   const isFertilizer = task.taskType === "fertilizing";
   const isOverdue = !task.completedAt && isBefore(parseISO(task.dueDate), startOfDay(new Date()));
 
@@ -44,6 +45,10 @@ function TaskCard({ task, onComplete }: { task: Task; onComplete: (id: number) =
   };
 
   if (completing) return null;
+
+  const detail = task.taskDetail ?? "";
+  // Approximate 2-line limit: show "More" toggle if text is long
+  const isLong = detail.length > 80;
 
   return (
     <div
@@ -67,8 +72,28 @@ function TaskCard({ task, onComplete }: { task: Task; onComplete: (id: number) =
         <p className={`font-sans font-medium text-sm leading-snug ${isOverdue ? "text-terracotta" : "text-forest"}`}>
           {task.taskTitle}
         </p>
-        {task.taskDetail && (
-          <p className="font-sans text-[11px] text-sage mt-0.5 leading-snug">{task.taskDetail}</p>
+        {detail && (
+          <>
+            <p
+              className="font-sans text-[11px] text-sage mt-0.5 leading-snug"
+              style={!expanded && isLong ? {
+                display: "-webkit-box",
+                WebkitLineClamp: 2,
+                WebkitBoxOrient: "vertical",
+                overflow: "hidden",
+              } : undefined}
+            >
+              {detail}
+            </p>
+            {isLong && (
+              <button
+                onClick={() => setExpanded((e) => !e)}
+                className="font-sans text-[11px] text-sage mt-0.5 underline"
+              >
+                {expanded ? "Less" : "More"}
+              </button>
+            )}
+          </>
         )}
         {task.npkNote && (
           <span className="inline-block mt-1 px-2 py-0.5 rounded-full bg-[#f5e6c0] text-[#8a5e1a] font-sans font-medium text-[10px]">
@@ -82,10 +107,19 @@ function TaskCard({ task, onComplete }: { task: Task; onComplete: (id: number) =
         aria-label="Complete task"
         data-testid={`complete-task-${task.id}`}
       >
-        <Check size={12} className="text-forest-mid" />
+        <Check size={12} className="text-forest" />
       </button>
     </div>
   );
+}
+
+function streakCopy(n: number): { title: string; sub: string } {
+  if (n === 0) return { title: "Start your streak today", sub: "Check off your first task" };
+  if (n === 1) return { title: "You're off to a great start 🌱", sub: "Complete a task tomorrow to keep it going" };
+  if (n <= 6)  return { title: "You're building momentum 🔥", sub: `You haven't missed a task in ${n} days` };
+  if (n <= 13) return { title: "One week strong 💪", sub: "Your garden is loving the consistency" };
+  if (n <= 29) return { title: "Two weeks without missing a beat", sub: "Your plants can tell the difference" };
+  return { title: "A month of showing up for your garden 🏆", sub: `${n} days and counting` };
 }
 
 export default function Home() {
@@ -133,6 +167,7 @@ export default function Home() {
       label: format(d, "EEE").toUpperCase().slice(0, 2),
       isToday: isToday(d),
       isPast: isBefore(d, startOfDay(today)),
+      isFuture: !isToday(d) && !isBefore(d, startOfDay(today)),
     };
   });
 
@@ -144,13 +179,15 @@ export default function Home() {
 
   const activeTasks = (todayTasks ?? []).filter((t) => !t.completedAt);
   const pendingCount = activeTasks.length;
+  const streakCount = streak?.currentStreak ?? 0;
+  const sc = streakCopy(streakCount);
 
   return (
     <div className="min-h-[100dvh] bg-cream pb-20 max-w-[480px] mx-auto">
       <div className="px-5 pt-6 pb-4">
         <p className="font-sans font-medium text-[11px] text-sage uppercase tracking-widest">{dayLabel}</p>
         <h1 className="font-serif font-semibold text-[28px] text-forest leading-tight mt-1">
-          {greeting}, {firstName}.
+          {greeting}, {firstName}
         </h1>
         {pendingCount > 0 && (
           <p className="font-sans text-[13px] text-sage mt-1">
@@ -160,7 +197,7 @@ export default function Home() {
         {me?.climateProfile && (
           <div className="mt-3 inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-forest">
             <span className="font-sans text-[11px] text-cream">
-              {me.climateProfile.zone} · Frost {me.climateProfile.firstFrost} · {me.climateProfile.growingSeasonDays} growing days
+              {(me.climateProfile as { zone: string }).zone} · Frost {(me.climateProfile as { firstFrost: string }).firstFrost} · {(me.climateProfile as { growingSeasonDays: number }).growingSeasonDays} growing days
             </span>
           </div>
         )}
@@ -169,20 +206,45 @@ export default function Home() {
       {/* Weekly strip */}
       <div className="px-5 mb-5">
         <div className="flex justify-between">
-          {weekDays.map(({ date, label, isToday: today_, isPast }) => {
+          {weekDays.map(({ date, label, isToday: today_, isPast, isFuture }) => {
             const act = getActivity(date);
-            const completed = (act?.completedCount ?? 0) > 0;
-            const count = act?.taskCount ?? 0;
+            const completedCount = act?.completedCount ?? 0;
+            const taskCount = act?.taskCount ?? 0;
+            const hasCompleted = completedCount > 0;
+
+            let circleClass = "";
+            let content: React.ReactNode = null;
+            let sublabel: React.ReactNode = null;
+
+            if (today_) {
+              circleClass = "bg-terracotta";
+              content = <span className="text-[11px] font-sans font-medium text-cream">{taskCount}</span>;
+              sublabel = <span className="font-sans text-[8px] text-terracotta">today</span>;
+            } else if (isPast && hasCompleted) {
+              circleClass = "bg-forest";
+              content = <Check size={11} strokeWidth={2.5} className="text-cream" />;
+              sublabel = <span className="font-sans text-[8px] text-sage">done</span>;
+            } else if (isPast) {
+              circleClass = "bg-[#e8e4de]";
+              content = null;
+              sublabel = null;
+            } else if (isFuture && taskCount > 0) {
+              circleClass = "border-[1.5px] border-[#8aab8c]";
+              content = <span className="text-[11px] font-sans font-medium text-sage">{taskCount}</span>;
+              sublabel = <span className="font-sans text-[8px] text-sage">{taskCount} task{taskCount !== 1 ? "s" : ""}</span>;
+            } else {
+              circleClass = "border border-[#e8e4de]";
+              content = null;
+              sublabel = null;
+            }
+
             return (
               <div key={label + date.toISOString()} className="flex flex-col items-center gap-1">
                 <span className="font-sans text-[9px] uppercase text-sage">{label}</span>
-                <div
-                  className={`w-7 h-7 rounded-full flex items-center justify-center text-[11px] font-sans font-medium
-                    ${today_ ? "bg-terracotta text-cream" : isPast && completed ? "bg-forest text-cream" : "border border-border-color text-sage"}`}
-                >
-                  {today_ ? String(count) : isPast && completed ? <Check size={12} /> : count > 0 ? String(count) : ""}
+                <div className={`w-7 h-7 rounded-full flex items-center justify-center ${circleClass}`}>
+                  {content}
                 </div>
-                {today_ && <span className="font-sans text-[8px] text-terracotta">today</span>}
+                {sublabel ?? <span className="h-[12px]" />}
               </div>
             );
           })}
@@ -190,11 +252,11 @@ export default function Home() {
       </div>
 
       {/* Tasks */}
-      <div className="px-5">
+      <div className="px-5 mt-5">
         <div className="flex items-center justify-between mb-3">
           <h2 className="font-serif font-medium text-base text-forest">Today</h2>
           {pendingCount > 0 && (
-            <span className="px-2 py-0.5 rounded-full bg-sage-light text-sage font-sans text-[11px]">
+            <span className="px-2 py-0.5 rounded-full bg-[#e8f0e8] text-sage font-sans text-[11px]">
               {pendingCount} tasks
             </span>
           )}
@@ -208,7 +270,7 @@ export default function Home() {
               <ellipse cx="20" cy="44" rx="14" ry="7" transform="rotate(-20 20 44)" fill="#8aab8c" />
               <ellipse cx="44" cy="40" rx="14" ry="7" transform="rotate(20 44 40)" fill="#8aab8c" />
             </svg>
-            <p className="font-serif font-medium text-lg text-forest">All done for today.</p>
+            <p className="font-serif font-medium text-lg text-forest">All done for today</p>
             <p className="font-sans text-sm text-sage">Your garden is well looked after. Check back tomorrow.</p>
           </div>
         ) : (
@@ -221,22 +283,23 @@ export default function Home() {
       </div>
 
       {/* Streak card */}
-      {streak && streak.currentStreak > 0 && (
+      {streakCount > 0 && (
         <div className="mx-5 mt-6 p-4 rounded-2xl flex items-center justify-between" style={{ background: "linear-gradient(135deg, #1a3a2a, #2d5a3d)" }}>
           <div>
-            <p className="font-serif font-semibold text-[32px] text-cream">{streak.currentStreak}</p>
+            <p className="font-serif font-semibold text-[32px] text-cream">{streakCount}</p>
             <div className="flex gap-1 mt-1">
               {Array.from({ length: 7 }, (_, i) => (
                 <div
                   key={i}
-                  className={`w-[8px] h-[10px] rounded-[4px] ${i < streak.currentStreak % 7 ? "bg-terracotta" : "bg-[#0f2218]"}`}
+                  className={`w-[8px] h-[10px] rounded-[4px] ${i < streakCount % 7 ? "bg-terracotta" : "bg-[#0f2218]"}`}
                 />
               ))}
             </div>
           </div>
           <div className="text-right">
-            <p className="font-sans text-[13px] text-sage">Day streak</p>
-            <p className="font-sans text-[11px] text-sage mt-1">Keep it up!</p>
+            <p className="font-sans text-[13px] text-sage-light">Day streak</p>
+            <p className="font-sans font-medium text-[13px] text-cream mt-0.5">{sc.title}</p>
+            <p className="font-sans text-[11px] text-sage mt-0.5">{sc.sub}</p>
           </div>
         </div>
       )}

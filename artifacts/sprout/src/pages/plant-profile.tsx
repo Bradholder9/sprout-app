@@ -262,17 +262,17 @@ export default function PlantProfile() {
       {/* Info pills */}
       <div className="px-5 flex flex-wrap gap-2 mb-5">
         {plant.sunRequirements && (
-          <span className="px-3 py-1 rounded-full bg-sage-light text-sage font-sans text-[11px] capitalize">
+          <span className="px-3 py-1 rounded-full font-sans font-medium text-[11px] capitalize" style={{ background: "#e8f0e8", color: "#8aab8c" }}>
             {plant.sunRequirements.replace(/_/g, " ")}
           </span>
         )}
         {plant.waterNeeds && (
-          <span className="px-3 py-1 rounded-full bg-[#dbeafe] text-blue-700 font-sans text-[11px] capitalize">
+          <span className="px-3 py-1 rounded-full font-sans text-[11px] capitalize" style={{ background: "#e8f0e8", color: "#8aab8c" }}>
             {plant.waterNeeds} water
           </span>
         )}
         {plant.plantType && (
-          <span className="px-3 py-1 rounded-full bg-[#d4e6d5] text-forest font-sans text-[11px] capitalize">
+          <span className="px-3 py-1 rounded-full font-sans text-[11px] capitalize" style={{ background: "#e8f0e8", color: "#8aab8c" }}>
             {plant.plantType}
           </span>
         )}
@@ -287,8 +287,10 @@ export default function PlantProfile() {
 
       {/* Frost warning */}
       {schedule?.frost_sensitive && schedule?.frost_action && (
-        <div className="mx-5 mb-4 px-4 py-3 rounded-xl bg-[#fff7ed] border border-[#fed7aa]">
-          <p className="font-sans text-[12px] text-orange-700"><span className="font-medium">❄️ Frost alert:</span> {schedule.frost_action}</p>
+        <div className="mx-5 mb-4 px-4 py-3 rounded-[10px] border-l-[3px]" style={{ background: "#fdf0dc", borderLeftColor: "#d4922a", borderTop: "1px solid #f0d090", borderRight: "1px solid #f0d090", borderBottom: "1px solid #f0d090" }}>
+          <p className="font-sans text-[13px] leading-[1.6]" style={{ color: "#8a5e1a" }}>
+            <span className="font-medium">❄️ Frost alert:</span> {schedule.frost_action}
+          </p>
         </div>
       )}
 
@@ -349,10 +351,10 @@ function TabView({
           <button
             key={tab}
             onClick={() => setActiveTab(tab)}
-            className={`shrink-0 px-4 pb-2 font-sans text-sm transition-colors ${
+            className={`shrink-0 px-4 pb-2 font-sans text-[13px] transition-colors ${
               activeTab === tab
-                ? "text-forest border-b-2 border-forest font-medium"
-                : "text-sage"
+                ? "text-forest border-b-2 border-terracotta font-medium"
+                : "text-sage font-normal"
             }`}
             data-testid={`tab-${tab.toLowerCase()}`}
           >
