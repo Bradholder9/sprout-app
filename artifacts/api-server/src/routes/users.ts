@@ -37,6 +37,16 @@ router.patch("/users/me", requireAuth, async (req, res) => {
   res.json({ ...updated, climateProfile });
 });
 
+router.post("/users/me/toggle-premium", requireAuth, async (req, res) => {
+  const user = req.dbUser!;
+  const [updated] = await db
+    .update(usersTable)
+    .set({ isPremium: !user.isPremium })
+    .where(eq(usersTable.id, user.id))
+    .returning();
+  res.json({ isPremium: updated.isPremium });
+});
+
 router.post("/users/me/climate", requireAuth, async (req, res) => {
   const user = req.dbUser!;
   const { postalCode } = req.body;

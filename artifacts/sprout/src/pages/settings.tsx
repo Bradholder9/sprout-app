@@ -2,9 +2,9 @@ import { useState } from "react";
 import { useGetMe, useUpdateMe, useGenerateClimateProfile, useJoinWaitlist, getGetMeQueryKey } from "@workspace/api-client-react";
 import { useQueryClient } from "@tanstack/react-query";
 import { useToast } from "@/hooks/use-toast";
-import { useClerk } from "@clerk/clerk-react";
+import { useClerk } from "@clerk/react";
 import BottomNav from "@/components/BottomNav";
-import { ChevronRight } from "lucide-react";
+import { ChevronRight, FlaskConical } from "lucide-react";
 
 export default function Settings() {
   const { data: me, isLoading } = useGetMe({ query: { queryKey: getGetMeQueryKey() } });
@@ -21,6 +21,20 @@ export default function Settings() {
   const [waitlistEmail, setWaitlistEmail] = useState("");
   const [waitlistJoined, setWaitlistJoined] = useState(false);
   const [editingPostal, setEditingPostal] = useState(false);
+  const [togglingPremium, setTogglingPremium] = useState(false);
+
+  const handleTogglePremium = async () => {
+    setTogglingPremium(true);
+    try {
+      await fetch("/api/users/me/toggle-premium", { method: "POST" });
+      await queryClient.invalidateQueries({ queryKey: getGetMeQueryKey() });
+      toast({ title: me?.isPremium ? "Switched to free plan." : "Switched to premium plan." });
+    } catch {
+      toast({ title: "Toggle failed.", variant: "destructive" });
+    } finally {
+      setTogglingPremium(false);
+    }
+  };
 
   const handlePostalUpdate = () => {
     if (!postalCode.trim()) return;
@@ -202,6 +216,37 @@ export default function Settings() {
             </div>
           </section>
         )}
+        {/* Dev Testing */}
+        <section>
+          <p className="font-sans font-medium text-[11px] text-sage uppercase tracking-wider mb-3 flex items-center gap-1.5">
+            <FlaskConical size={11} />
+            Developer Testing
+          </p>
+          <div className="bg-parchment rounded-2xl border border-border-color p-4 flex items-center justify-between gap-4">
+            <div>
+              <p className="font-sans text-sm text-forest font-medium">
+                Premium status
+              </p>
+              <p className="font-sans text-xs text-sage mt-0.5">
+                Currently: <span className={me?.isPremium ? "text-terracotta font-medium" : "text-sage"}>
+                  {me?.isPremium ? "Premium ✓" : "Free"}
+                </span>
+              </p>
+            </div>
+            <button
+              onClick={handleTogglePremium}
+              disabled={togglingPremium}
+              data-testid="toggle-premium"
+              className={`px-4 py-2 rounded-xl font-sans text-sm font-medium transition-colors disabled:opacity-60 ${
+                me?.isPremium
+                  ? "bg-cream border border-border-color text-sage"
+                  : "bg-forest text-cream"
+              }`}
+            >
+              {togglingPremium ? "..." : me?.isPremium ? "Downgrade" : "Upgrade"}
+            </button>
+          </div>
+        </section>
       </div>
 
       <BottomNav />

@@ -15,7 +15,7 @@ import { useQueryClient } from "@tanstack/react-query";
 import { useToast } from "@/hooks/use-toast";
 import BottomNav from "@/components/BottomNav";
 import { Droplets, Sprout, Scissors, Calendar, Snowflake, Check } from "lucide-react";
-import { useUser } from "@clerk/clerk-react";
+import { useUser } from "@clerk/react";
 
 function taskIcon(taskType: string) {
   const base = "w-9 h-9 rounded-[10px] flex items-center justify-center shrink-0";
