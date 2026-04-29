@@ -1,40 +1,128 @@
-import { useState } from "react";
+import { useEffect } from "react";
 import { useParams, useLocation } from "wouter";
 import {
   useGetPlant,
   useDeletePlant,
   useGetMe,
+  useGenerateSchedule,
   getGetPlantQueryKey,
   getListPlantsQueryKey,
 } from "@workspace/api-client-react";
 import { useQueryClient } from "@tanstack/react-query";
 import { useToast } from "@/hooks/use-toast";
-import { ChevronLeft, Edit2, Leaf, Lock } from "lucide-react";
+import { ChevronLeft, Edit2, Leaf, Lock, Loader2, Sparkles } from "lucide-react";
 import BottomNav from "@/components/BottomNav";
 
-const SEASONS = ["Spring", "Summer", "Fall", "Winter"];
 const CARE_TABS = ["Watering", "Feeding", "Pruning", "Seasonal"] as const;
 type Tab = typeof CARE_TABS[number];
 
-function LockedTab() {
+/* ---------- sub-components ---------- */
+
+function LockedTab({ onUpgrade }: { onUpgrade?: () => void }) {
   return (
     <div className="flex flex-col items-center gap-3 py-12 text-center">
       <div className="w-12 h-12 rounded-full bg-sage-light flex items-center justify-center">
         <Lock size={20} className="text-sage" />
       </div>
       <p className="font-serif font-medium text-base text-forest">Premium feature</p>
-      <p className="font-sans text-sm text-sage">Unlock detailed pruning and seasonal schedules with Sprout Premium.</p>
-      <button className="mt-2 px-5 py-2 rounded-full border border-terracotta text-terracotta font-sans text-sm">
+      <p className="font-sans text-sm text-sage">Unlock detailed feeding, pruning and seasonal care with Sprout Premium.</p>
+      <button
+        onClick={onUpgrade}
+        className="mt-2 px-5 py-2 rounded-full border border-terracotta text-terracotta font-sans text-sm"
+      >
         Unlock with Premium →
       </button>
     </div>
   );
 }
 
+function GeneratingState() {
+  return (
+    <div className="flex flex-col items-center gap-3 py-12 text-center">
+      <Loader2 size={28} className="text-sage animate-spin" />
+      <p className="font-serif font-medium text-base text-forest">Building your care schedule…</p>
+      <p className="font-sans text-sm text-sage">Claude is tailoring advice for your exact climate and plant.</p>
+    </div>
+  );
+}
+
+function NoScheduleState({
+  onGenerate,
+  generating,
+}: {
+  onGenerate: () => void;
+  generating: boolean;
+}) {
+  return (
+    <div className="flex flex-col items-center gap-3 py-12 text-center">
+      <div className="w-12 h-12 rounded-full bg-sage-light flex items-center justify-center">
+        <Sparkles size={20} className="text-sage" />
+      </div>
+      <p className="font-serif font-medium text-base text-forest">No schedule yet</p>
+      <p className="font-sans text-sm text-sage">Generate a personalised care plan tailored to your climate.</p>
+      <button
+        onClick={onGenerate}
+        disabled={generating}
+        className="mt-2 px-5 py-2.5 rounded-full bg-terracotta text-cream font-sans text-sm font-medium disabled:opacity-60 flex items-center gap-2"
+      >
+        {generating ? <Loader2 size={14} className="animate-spin" /> : <Sparkles size={14} />}
+        {generating ? "Generating…" : "Generate schedule"}
+      </button>
+    </div>
+  );
+}
+
+/* ---- typed schedule shape (matches what generateSchedule AI returns) ---- */
+interface WateringData {
+  spring_days?: number;
+  summer_days?: number;
+  fall_days?: number;
+  winter_days?: number;
+  notes?: string;
+}
+interface FertilizerPhaseData {
+  phase?: string;
+  months?: string;
+  product_type?: string;
+  npk?: string;
+  frequency?: string;
+  application?: string;
+  why?: string;
+}
+interface FertilizerData {
+  schedule?: FertilizerPhaseData[];
+  organic_alternatives?: string[];
+  climate_note?: string;
+  signs_of_overfeeding?: string;
+  signs_of_underfeeding?: string;
+}
+interface PruningData {
+  task?: string;
+  timing?: string;
+  notes?: string;
+}
+interface SeasonalTaskData {
+  task?: string;
+  month?: string;
+  priority?: "high" | "medium" | "low";
+  outdoor_only?: boolean;
+}
+interface ScheduleData {
+  schedule_summary?: string;
+  watering?: WateringData;
+  fertilizer?: FertilizerData;
+  pruning?: PruningData[];
+  seasonal_tasks?: SeasonalTaskData[];
+  frost_sensitive?: boolean;
+  frost_action?: string | null;
+  climate_warnings?: string[];
+}
+
+/* ---------- main component ---------- */
+
 export default function PlantProfile() {
   const { plantId } = useParams<{ plantId: string }>();
   const [, navigate] = useLocation();
-  const [activeTab, setActiveTab] = useState<Tab>("Watering");
   const queryClient = useQueryClient();
   const { toast } = useToast();
 
@@ -43,8 +131,44 @@ export default function PlantProfile() {
     query: { enabled: !!plantId, queryKey: getGetPlantQueryKey(Number(plantId)) },
   });
   const { mutate: deletePlant } = useDeletePlant();
+  const { mutate: generateSchedule, isPending: generating } = useGenerateSchedule();
 
   const isPremium = me?.isPremium ?? false;
+  const schedule = plant?.schedule as ScheduleData | null | undefined;
+  const hasSchedule = !!schedule;
+
+  // Auto-generate when plant first loads with no schedule
+  useEffect(() => {
+    if (plant && !plant.schedule && !generating) {
+      generateSchedule(
+        { plantId: Number(plantId) },
+        {
+          onSuccess: (updated) => {
+            queryClient.setQueryData(getGetPlantQueryKey(Number(plantId)), updated);
+            queryClient.invalidateQueries({ queryKey: getListPlantsQueryKey({}) });
+          },
+          onError: () => {
+            // silently fail — user can manually retry via button
+          },
+        }
+      );
+    }
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [plant?.id, plant?.schedule]);
+
+  const handleManualGenerate = () => {
+    generateSchedule(
+      { plantId: Number(plantId) },
+      {
+        onSuccess: (updated) => {
+          queryClient.setQueryData(getGetPlantQueryKey(Number(plantId)), updated);
+          queryClient.invalidateQueries({ queryKey: getListPlantsQueryKey({}) });
+          toast({ title: "Schedule ready!" });
+        },
+        onError: () => toast({ title: "Couldn't generate schedule — please try again.", variant: "destructive" }),
+      }
+    );
+  };
 
   const handleDelete = () => {
     if (!window.confirm("Remove this plant from your garden?")) return;
@@ -56,10 +180,11 @@ export default function PlantProfile() {
           navigate("/garden");
         },
         onError: () => toast({ title: "Something went wrong — please try again.", variant: "destructive" }),
-      },
+      }
     );
   };
 
+  /* ---- loading / not found ---- */
   if (isLoading) {
     return (
       <div className="min-h-[100dvh] bg-cream flex items-center justify-center max-w-[480px] mx-auto">
@@ -79,13 +204,20 @@ export default function PlantProfile() {
     );
   }
 
-  const schedule = plant.schedule as Record<string, unknown> | null | undefined;
+  /* ---- schedule field helpers ---- */
+  const watering = schedule?.watering;
+  const fertilizer = schedule?.fertilizer;
+  const pruning = schedule?.pruning;
+  const seasonalTasks = schedule?.seasonal_tasks;
 
-  const watering = schedule?.watering as Record<string, { intervalDays?: number; notes?: string }> | undefined;
-  const feeding = schedule?.fertilizer as Array<{ phase?: string; npk?: string; intervalDays?: number; notes?: string; organicAlternatives?: string[] }> | undefined;
-  const pruning = schedule?.pruning as Array<{ timing?: string; notes?: string }> | undefined;
-  const seasonal = schedule?.seasonal as Array<{ month?: string; task?: string; priority?: string }> | undefined;
+  const wateringRows = watering ? [
+    { label: "Spring", days: watering.spring_days },
+    { label: "Summer", days: watering.summer_days },
+    { label: "Fall",   days: watering.fall_days   },
+    { label: "Winter", days: watering.winter_days },
+  ].filter(r => r.days != null) : [];
 
+  /* ---- render ---- */
   return (
     <div className="min-h-[100dvh] bg-cream pb-20 max-w-[480px] mx-auto">
       {/* Header */}
@@ -101,7 +233,7 @@ export default function PlantProfile() {
         </button>
       </div>
 
-      {/* Hero */}
+      {/* Hero photo */}
       <div className="px-5 mb-5">
         <div className="relative h-[200px] rounded-2xl overflow-hidden">
           {plant.displayPhotoUrl ? (
@@ -131,142 +263,239 @@ export default function PlantProfile() {
       <div className="px-5 flex flex-wrap gap-2 mb-5">
         {plant.sunRequirements && (
           <span className="px-3 py-1 rounded-full bg-sage-light text-sage font-sans text-[11px] capitalize">
-            {plant.sunRequirements.replace("_", " ")}
+            {plant.sunRequirements.replace(/_/g, " ")}
           </span>
         )}
         {plant.waterNeeds && (
-          <span className="px-3 py-1 rounded-full bg-water-blue text-blue-700 font-sans text-[11px] capitalize">
+          <span className="px-3 py-1 rounded-full bg-[#dbeafe] text-blue-700 font-sans text-[11px] capitalize">
             {plant.waterNeeds} water
           </span>
         )}
         {plant.plantType && (
-          <span className="px-3 py-1 rounded-full bg-prune-green text-forest-mid font-sans text-[11px] capitalize">
+          <span className="px-3 py-1 rounded-full bg-[#d4e6d5] text-forest font-sans text-[11px] capitalize">
             {plant.plantType}
           </span>
         )}
       </div>
 
+      {/* Summary blurb */}
+      {schedule?.schedule_summary && (
+        <div className="px-5 mb-4">
+          <p className="font-sans text-[13px] text-sage leading-relaxed">{schedule.schedule_summary}</p>
+        </div>
+      )}
+
+      {/* Frost warning */}
+      {schedule?.frost_sensitive && schedule?.frost_action && (
+        <div className="mx-5 mb-4 px-4 py-3 rounded-xl bg-[#fff7ed] border border-[#fed7aa]">
+          <p className="font-sans text-[12px] text-orange-700"><span className="font-medium">❄️ Frost alert:</span> {schedule.frost_action}</p>
+        </div>
+      )}
+
       {/* Tabs */}
       <div className="px-5">
-        <div className="flex overflow-x-auto border-b border-border-color mb-4 scrollbar-hide">
-          {CARE_TABS.map((tab) => (
-            <button
-              key={tab}
-              onClick={() => setActiveTab(tab)}
-              className={`shrink-0 px-4 pb-2 font-sans text-sm transition-colors ${
-                activeTab === tab
-                  ? "text-forest border-b-2 border-forest font-medium"
-                  : "text-sage"
-              }`}
-              data-testid={`tab-${tab.toLowerCase()}`}
-            >
-              {tab}
-            </button>
-          ))}
-        </div>
-
-        {/* Watering */}
-        {activeTab === "Watering" && (
-          <div>
-            {watering ? (
-              <div className="grid grid-cols-2 gap-3">
-                {SEASONS.map((season) => {
-                  const s = watering[season.toLowerCase()] as { intervalDays?: number; notes?: string } | undefined;
-                  if (!s) return null;
-                  return (
-                    <div key={season} className="p-4 rounded-2xl bg-parchment border border-border-color">
-                      <p className="font-sans font-medium text-[12px] text-sage uppercase tracking-wide">{season}</p>
-                      <p className="font-serif font-medium text-[20px] text-forest mt-1">
-                        {s.intervalDays ?? "—"} days
-                      </p>
-                      {s.notes && <p className="font-sans text-[11px] text-sage mt-1">{s.notes}</p>}
-                    </div>
-                  );
-                })}
-              </div>
-            ) : (
-              <p className="font-sans text-sm text-sage text-center py-8">No watering schedule yet. Build a schedule to see this.</p>
-            )}
-          </div>
-        )}
-
-        {/* Feeding */}
-        {activeTab === "Feeding" && (
-          isPremium ? (
-            <div className="flex flex-col gap-3">
-              {feeding && feeding.length > 0 ? feeding.map((phase, i) => (
-                <div key={i} className="p-4 rounded-2xl bg-parchment border-l-[3px] border-amber border-t border-r border-b border-border-color">
-                  {phase.phase && <p className="font-sans font-medium text-sm text-forest">{phase.phase}</p>}
-                  {phase.npk && (
-                    <span className="inline-block mt-1 px-2 py-0.5 rounded-full bg-[#f5e6c0] text-[#8a5e1a] font-sans font-medium text-[10px]">
-                      NPK: {phase.npk}
-                    </span>
-                  )}
-                  {phase.intervalDays && (
-                    <p className="font-sans text-[12px] text-sage mt-1">Every {phase.intervalDays} days</p>
-                  )}
-                  {phase.notes && <p className="font-sans text-[11px] text-sage mt-1 italic">{phase.notes}</p>}
-                  {phase.organicAlternatives && phase.organicAlternatives.length > 0 && (
-                    <div className="flex flex-wrap gap-1 mt-2">
-                      {phase.organicAlternatives.map((alt, j) => (
-                        <span key={j} className="px-2 py-0.5 bg-prune-green rounded-full font-sans text-[10px] text-forest-mid">{alt}</span>
-                      ))}
-                    </div>
-                  )}
-                </div>
-              )) : (
-                <p className="font-sans text-sm text-sage text-center py-8">No feeding schedule available yet.</p>
-              )}
-            </div>
-          ) : (
-            <LockedTab />
-          )
-        )}
-
-        {/* Pruning */}
-        {activeTab === "Pruning" && (
-          isPremium ? (
-            <div className="flex flex-col gap-3">
-              {pruning && pruning.length > 0 ? pruning.map((item, i) => (
-                <div key={i} className="p-4 rounded-2xl bg-parchment border border-border-color">
-                  {item.timing && <p className="font-sans font-medium text-sm text-forest">{item.timing}</p>}
-                  {item.notes && <p className="font-sans text-[12px] text-sage mt-1">{item.notes}</p>}
-                </div>
-              )) : (
-                <p className="font-sans text-sm text-sage text-center py-8">No pruning schedule available yet.</p>
-              )}
-            </div>
-          ) : (
-            <LockedTab />
-          )
-        )}
-
-        {/* Seasonal */}
-        {activeTab === "Seasonal" && (
-          isPremium ? (
-            <div className="flex flex-col gap-2">
-              {seasonal && seasonal.length > 0 ? seasonal.map((item, i) => {
-                const dotColor = item.priority === "high" ? "bg-terracotta" : item.priority === "medium" ? "bg-amber" : "bg-sage";
-                return (
-                  <div key={i} className="flex items-start gap-3 p-3 rounded-xl bg-parchment border border-border-color">
-                    <div className={`w-2 h-2 rounded-full mt-1.5 shrink-0 ${dotColor}`} />
-                    <div>
-                      {item.month && <p className="font-sans font-medium text-[11px] text-sage uppercase tracking-wide">{item.month}</p>}
-                      {item.task && <p className="font-sans text-sm text-forest mt-0.5">{item.task}</p>}
-                    </div>
-                  </div>
-                );
-              }) : (
-                <p className="font-sans text-sm text-sage text-center py-8">No seasonal schedule available yet.</p>
-              )}
-            </div>
-          ) : (
-            <LockedTab />
-          )
-        )}
+        {/* Tab bar — no useState, use URL hash trick with a ref-free approach */}
+        <TabView
+          isPremium={isPremium}
+          hasSchedule={hasSchedule}
+          generating={generating}
+          onGenerate={handleManualGenerate}
+          wateringRows={wateringRows}
+          wateringNotes={watering?.notes}
+          fertilizer={fertilizer}
+          pruning={pruning}
+          seasonalTasks={seasonalTasks}
+          climateWarnings={schedule?.climate_warnings}
+        />
       </div>
 
       <BottomNav />
     </div>
+  );
+}
+
+/* ---- extracted tab view to use local state cleanly ---- */
+import { useState } from "react";
+
+function TabView({
+  isPremium,
+  hasSchedule,
+  generating,
+  onGenerate,
+  wateringRows,
+  wateringNotes,
+  fertilizer,
+  pruning,
+  seasonalTasks,
+  climateWarnings,
+}: {
+  isPremium: boolean;
+  hasSchedule: boolean;
+  generating: boolean;
+  onGenerate: () => void;
+  wateringRows: { label: string; days: number | undefined }[];
+  wateringNotes?: string;
+  fertilizer?: FertilizerData;
+  pruning?: PruningData[];
+  seasonalTasks?: SeasonalTaskData[];
+  climateWarnings?: string[];
+}) {
+  const [activeTab, setActiveTab] = useState<Tab>("Watering");
+
+  return (
+    <>
+      <div className="flex overflow-x-auto border-b border-border-color mb-4 scrollbar-hide">
+        {CARE_TABS.map((tab) => (
+          <button
+            key={tab}
+            onClick={() => setActiveTab(tab)}
+            className={`shrink-0 px-4 pb-2 font-sans text-sm transition-colors ${
+              activeTab === tab
+                ? "text-forest border-b-2 border-forest font-medium"
+                : "text-sage"
+            }`}
+            data-testid={`tab-${tab.toLowerCase()}`}
+          >
+            {tab}
+          </button>
+        ))}
+      </div>
+
+      {/* Watering tab */}
+      {activeTab === "Watering" && (
+        <div>
+          {generating && !hasSchedule ? (
+            <GeneratingState />
+          ) : wateringRows.length > 0 ? (
+            <>
+              <div className="grid grid-cols-2 gap-3">
+                {wateringRows.map(({ label, days }) => (
+                  <div key={label} className="p-4 rounded-2xl bg-parchment border border-border-color">
+                    <p className="font-sans font-medium text-[12px] text-sage uppercase tracking-wide">{label}</p>
+                    <p className="font-serif font-medium text-[20px] text-forest mt-1">
+                      {days} <span className="text-[14px] text-sage font-sans font-normal">days</span>
+                    </p>
+                  </div>
+                ))}
+              </div>
+              {wateringNotes && (
+                <p className="font-sans text-[12px] text-sage mt-3 leading-relaxed">{wateringNotes}</p>
+              )}
+            </>
+          ) : (
+            <NoScheduleState onGenerate={onGenerate} generating={generating} />
+          )}
+        </div>
+      )}
+
+      {/* Feeding tab */}
+      {activeTab === "Feeding" && (
+        !isPremium ? (
+          <LockedTab />
+        ) : generating && !hasSchedule ? (
+          <GeneratingState />
+        ) : fertilizer?.schedule && fertilizer.schedule.length > 0 ? (
+          <div className="flex flex-col gap-3">
+            {fertilizer.schedule.map((phase, i) => (
+              <div key={i} className="p-4 rounded-2xl bg-parchment border-l-[3px] border-[#d4a853] border-t border-r border-b border-border-color">
+                {phase.phase && <p className="font-sans font-medium text-sm text-forest">{phase.phase}</p>}
+                {phase.months && <p className="font-sans text-[11px] text-sage mt-0.5">{phase.months}</p>}
+                {phase.npk && (
+                  <span className="inline-block mt-1.5 px-2 py-0.5 rounded-full bg-[#f5e6c0] text-[#8a5e1a] font-sans font-medium text-[10px]">
+                    NPK {phase.npk}
+                  </span>
+                )}
+                {phase.frequency && (
+                  <p className="font-sans text-[12px] text-sage mt-1">{phase.frequency}</p>
+                )}
+                {phase.why && (
+                  <p className="font-sans text-[11px] text-sage mt-1 italic">{phase.why}</p>
+                )}
+                {phase.application && (
+                  <p className="font-sans text-[11px] text-sage mt-1">{phase.application}</p>
+                )}
+              </div>
+            ))}
+            {fertilizer.organic_alternatives && fertilizer.organic_alternatives.length > 0 && (
+              <div className="p-3 rounded-xl bg-[#d4e6d5] mt-1">
+                <p className="font-sans text-[11px] text-forest font-medium mb-1.5">Organic alternatives</p>
+                <div className="flex flex-wrap gap-1.5">
+                  {fertilizer.organic_alternatives.map((alt, i) => (
+                    <span key={i} className="px-2 py-0.5 bg-white/60 rounded-full font-sans text-[10px] text-forest">{alt}</span>
+                  ))}
+                </div>
+              </div>
+            )}
+            {fertilizer.climate_note && (
+              <p className="font-sans text-[11px] text-sage mt-1 leading-relaxed">{fertilizer.climate_note}</p>
+            )}
+          </div>
+        ) : (
+          <NoScheduleState onGenerate={onGenerate} generating={generating} />
+        )
+      )}
+
+      {/* Pruning tab */}
+      {activeTab === "Pruning" && (
+        !isPremium ? (
+          <LockedTab />
+        ) : generating && !hasSchedule ? (
+          <GeneratingState />
+        ) : pruning && pruning.length > 0 ? (
+          <div className="flex flex-col gap-3">
+            {pruning.map((item, i) => (
+              <div key={i} className="p-4 rounded-2xl bg-parchment border border-border-color">
+                {item.task && <p className="font-sans font-medium text-sm text-forest">{item.task}</p>}
+                {item.timing && <p className="font-sans text-[12px] text-sage mt-0.5">{item.timing}</p>}
+                {item.notes && <p className="font-sans text-[11px] text-sage mt-1 italic">{item.notes}</p>}
+              </div>
+            ))}
+          </div>
+        ) : (
+          <NoScheduleState onGenerate={onGenerate} generating={generating} />
+        )
+      )}
+
+      {/* Seasonal tab */}
+      {activeTab === "Seasonal" && (
+        !isPremium ? (
+          <LockedTab />
+        ) : generating && !hasSchedule ? (
+          <GeneratingState />
+        ) : seasonalTasks && seasonalTasks.length > 0 ? (
+          <div className="flex flex-col gap-2">
+            {seasonalTasks.map((item, i) => {
+              const dotColor =
+                item.priority === "high" ? "bg-terracotta" :
+                item.priority === "medium" ? "bg-[#d4a853]" :
+                "bg-sage";
+              return (
+                <div key={i} className="flex items-start gap-3 p-3 rounded-xl bg-parchment border border-border-color">
+                  <div className={`w-2 h-2 rounded-full mt-1.5 shrink-0 ${dotColor}`} />
+                  <div>
+                    {item.month && (
+                      <p className="font-sans font-medium text-[11px] text-sage uppercase tracking-wide">
+                        Month {item.month}
+                      </p>
+                    )}
+                    {item.task && <p className="font-sans text-sm text-forest mt-0.5">{item.task}</p>}
+                  </div>
+                </div>
+              );
+            })}
+            {climateWarnings && climateWarnings.length > 0 && (
+              <div className="mt-2 p-3 rounded-xl bg-[#fff7ed] border border-[#fed7aa]">
+                <p className="font-sans font-medium text-[11px] text-orange-700 mb-1">Climate notes</p>
+                {climateWarnings.map((w, i) => (
+                  <p key={i} className="font-sans text-[11px] text-orange-700 mt-0.5">• {w}</p>
+                ))}
+              </div>
+            )}
+          </div>
+        ) : (
+          <NoScheduleState onGenerate={onGenerate} generating={generating} />
+        )
+      )}
+    </>
   );
 }
