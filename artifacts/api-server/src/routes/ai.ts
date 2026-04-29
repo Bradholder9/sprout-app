@@ -54,6 +54,24 @@ router.post("/ai/discover", requireAuth, async (req, res) => {
   const plantNames = plants.map((p) => p.nickname ?? p.commonName);
   const currentMonth = new Date().toLocaleString("default", { month: "long" });
 
+  const cp = climateProfile as {
+    zone?: string;
+    lastFrost?: string;
+    firstFrost?: string;
+    growingSeasonDays?: number;
+    climateDescription?: string;
+  };
+
+  // Parse lastFrost as a proper date for comparison (format is MM-DD)
+  const lastFrostMMDD = cp.lastFrost ?? "";
+  const currentYear = new Date().getFullYear();
+  let lastFrostPassed = false;
+  if (lastFrostMMDD) {
+    const [mm, dd] = lastFrostMMDD.split("-").map(Number);
+    const lastFrostDate = new Date(currentYear, mm - 1, dd);
+    lastFrostPassed = new Date() > lastFrostDate;
+  }
+
   try {
     const message = await anthropic.messages.create({
       model: "claude-sonnet-4-6",
@@ -62,11 +80,19 @@ router.post("/ai/discover", requireAuth, async (req, res) => {
         {
           role: "user",
           content: `Today is ${today}. The current month is ${currentMonth}.
-The user's climate profile is: ${JSON.stringify(climateProfile)}.
+
+CRITICAL FROST DATA — use this precisely:
+- Climate zone: ${cp.zone ?? "unknown"}
+- Last average spring frost date: ${lastFrostMMDD ? `${lastFrostMMDD} (${lastFrostPassed ? "this date has passed this year — frost season is over" : "this date has NOT passed yet this year — frost risk remains"})` : "unknown"}
+- First average fall frost date: ${cp.firstFrost ?? "unknown"}
+- Growing season: ${cp.growingSeasonDays ?? "unknown"} days
+- Climate description: ${cp.climateDescription ?? ""}
+
 ${plantNames.length > 0 ? `The user's plants are: ${plantNames.join(", ")}.` : ""}
 
 Generate 5 seasonal gardening tips that are:
 - Specific to this climate zone and current month
+- Accurate about frost risk — ONLY say "frost has passed" or "safe to plant tender plants" if lastFrostPassed is true
 - Actionable this week, not generic advice
 - A mix of: things to do now, things to watch for, and one encouraging observation about the season
 
@@ -85,7 +111,7 @@ Return this exact JSON:
         },
       ],
       system:
-        "You are a master gardener giving personalised seasonal advice. Return only valid JSON, no markdown, no preamble.",
+        "You are a master gardener giving personalised seasonal advice. Return only valid JSON, no markdown, no preamble. Never state that frost risk has passed unless you have been explicitly told the last frost date has passed.",
     });
 
     const text = message.content[0].type === "text" ? message.content[0].text : "{}";

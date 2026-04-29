@@ -211,38 +211,49 @@ export default function Home() {
             const completedCount = act?.completedCount ?? 0;
             const taskCount = act?.taskCount ?? 0;
             const hasCompleted = completedCount > 0;
+            const hasTasks = taskCount > 0;
+            const dayNum = format(date, "d");
 
+            // Circle styling — always shows the date number
             let circleClass = "";
-            let content: React.ReactNode = null;
-            let sublabel: React.ReactNode = null;
+            let numColor = "text-sage";
 
             if (today_) {
               circleClass = "bg-terracotta";
-              content = <span className="text-[11px] font-sans font-medium text-cream">{taskCount}</span>;
-              sublabel = <span className="font-sans text-[8px] text-terracotta">today</span>;
+              numColor = "text-cream";
             } else if (isPast && hasCompleted) {
               circleClass = "bg-forest";
-              content = <Check size={11} strokeWidth={2.5} className="text-cream" />;
-              sublabel = <span className="font-sans text-[8px] text-sage">done</span>;
+              numColor = "text-cream";
             } else if (isPast) {
               circleClass = "bg-[#e8e4de]";
-              content = null;
-              sublabel = null;
-            } else if (isFuture && taskCount > 0) {
+              numColor = "text-[#b0aba2]";
+            } else if (isFuture && hasTasks) {
               circleClass = "border-[1.5px] border-[#8aab8c]";
-              content = <span className="text-[11px] font-sans font-medium text-sage">{taskCount}</span>;
-              sublabel = <span className="font-sans text-[8px] text-sage">{taskCount} task{taskCount !== 1 ? "s" : ""}</span>;
+              numColor = "text-sage";
             } else {
               circleClass = "border border-[#e8e4de]";
-              content = null;
-              sublabel = null;
+              numColor = "text-[#c8c4bc]";
+            }
+
+            // Sub-label below the circle
+            let sublabel: React.ReactNode = null;
+            if (today_) {
+              sublabel = <span className="font-sans text-[8px] text-terracotta">today</span>;
+            } else if (isPast && hasCompleted) {
+              sublabel = <span className="font-sans text-[8px] text-sage">done</span>;
+            } else if (isFuture && hasTasks) {
+              sublabel = (
+                <span className="font-sans text-[8px] text-sage">
+                  {taskCount} task{taskCount !== 1 ? "s" : ""}
+                </span>
+              );
             }
 
             return (
               <div key={label + date.toISOString()} className="flex flex-col items-center gap-1">
                 <span className="font-sans text-[9px] uppercase text-sage">{label}</span>
                 <div className={`w-7 h-7 rounded-full flex items-center justify-center ${circleClass}`}>
-                  {content}
+                  <span className={`font-sans font-medium text-[11px] ${numColor}`}>{dayNum}</span>
                 </div>
                 {sublabel ?? <span className="h-[12px]" />}
               </div>
