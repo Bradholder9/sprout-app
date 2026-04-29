@@ -1,0 +1,712 @@
+# Replit Build Prompt — Sprout: AI Plant Care App
+## Full specification — paste this entire prompt into Replit Agent
+
+---
+
+Build me a full-stack web application called **Sprout** — an AI-powered plant care app. It beats existing competitors (Planta, Greg) by owning the outdoor and garden plant space they've ignored, delivering climate-intelligent schedules from the user's postal code, and treating the user's own plant tag photos as first-class content rather than stock database images.
+
+---
+
+## Tech stack
+
+- **Frontend**: React (single page app, mobile-first responsive, max 480px centred on desktop)
+- **Backend**: Node.js / Express
+- **Database**: SQLite (embedded, Replit-compatible)
+- **AI**: Anthropic Claude API (`claude-sonnet-4-20250514`) for all AI features
+- **Image handling**: Multer for upload, sharp for compression, base64 encoding for Claude vision
+- **Auth**: Email + password with JWT tokens
+- **Fonts**: Google Fonts — Playfair Display (500, 600) and DM Sans (400, 500) — import and apply globally, no other fonts anywhere
+- **Icons**: Lucide React for functional UI icons, custom inline SVG for decorative plant elements
+
+---
+
+## Colour system — use these exact values everywhere, no exceptions
+
+```css
+--cream:             #f5f0e8   /* all screen backgrounds */
+--forest:            #1a3a2a   /* primary text, headings, active nav */
+--forest-mid:        #2d5a3d   /* card accents, secondary dark */
+--sage:              #8aab8c   /* muted text, inactive nav, metadata */
+--sage-light:        #e8f0e8   /* tag backgrounds, chip fills */
+--terracotta:        #c4622d   /* primary CTA, today indicator, add button */
+--terracotta-light:  #fdf0e8   /* fertilizer card background tint */
+--parchment:         #ffffff   /* task card backgrounds */
+--border:            #e8e4de   /* card borders, dividers */
+--amber:             #d4922a   /* fertilizer icon, NPK tag accent */
+--water-blue:        #ddeef5   /* water task icon background */
+--feed-amber:        #fdf0dc   /* fertilizer task icon background */
+--prune-green:       #e8f0e0   /* pruning task icon background */
+```
+
+No pure white backgrounds on screens — always use `--cream`. No cold blues anywhere. No gradients except the streak card (forest `#1a3a2a` → forest-mid `#2d5a3d`).
+
+---
+
+## Typography rules
+
+- All headings, greetings, section titles, plant names on profiles: **Playfair Display**
+- All body text, labels, task descriptions, navigation, buttons, metadata, tags: **DM Sans**
+- No system fonts, no Inter, no Roboto anywhere in the app
+
+---
+
+## Three core Claude API calls — build these as separate utility functions
+
+### /server/ai/climate.js — Climate profile from postal code (called once at onboarding)
+
+```javascript
+// System prompt:
+"You are a horticultural climate expert. Return only valid JSON, no markdown, no preamble."
+
+// User prompt:
+`Given the postal/zip code ${postalCode}, return exactly this JSON structure:
+{
+  "zone": "hardiness zone string e.g. 6b",
+  "koppen": "Köppen climate code e.g. Dfb",
+  "climate_description": "2-sentence plain English description of this climate for a gardener",
+  "first_frost": "average first frost date as MM-DD",
+  "last_frost": "average last frost date as MM-DD",
+  "summer_high_avg_c": number,
+  "winter_low_avg_c": number,
+  "annual_rainfall_mm": number,
+  "growing_season_days": number
+}`
+```
+
+Store result as `climate_profile` JSON on the user record. Never call this again unless user changes postal code.
+
+### /server/ai/extract.js — Tag extraction from photo (called each time a tag is scanned)
+
+```javascript
+// System prompt:
+"You are a plant identification expert. Extract information from plant tag images. 
+Return only valid JSON, no markdown. If any field is unclear or unreadable, 
+set it to null — never guess or hallucinate a value."
+
+// User prompt with image attached as base64:
+`Extract from this plant tag image:
+{
+  "common_name": "string or null",
+  "scientific_name": "string or null",
+  "plant_type": "one of: annual, perennial, shrub, tree, vegetable, herb, fruit, houseplant, succulent, fern, other",
+  "sun_requirements": "one of: full_sun, partial_sun, full_shade, or null",
+  "water_needs": "one of: low, medium, high, or null",
+  "mature_height_cm": number or null,
+  "care_notes": "any specific notes from the tag as a string, or null",
+  "confidence": "one of: high, medium, low"
+}`
+```
+
+If `confidence` is `low` OR 2+ fields are `null` → automatically show text search fallback. Do not ask user to retake the photo multiple times.
+
+### /server/ai/schedule.js — Full care schedule generation (called after plant is confirmed)
+
+```javascript
+// System prompt:
+"You are a master horticulturalist creating precise, actionable care schedules 
+tailored to specific climates. Return only valid JSON, no markdown, no preamble."
+
+// User prompt:
+`Generate a complete care schedule for this plant in this climate.
+
+Plant data: ${JSON.stringify(plantData)}
+Location type: ${locationType}  (one of: indoor, outdoor, greenhouse, raised_bed, container)
+Climate profile: ${JSON.stringify(climateProfile)}
+Current date: ${today}
+Current season: ${currentSeason}
+
+Return this exact structure:
+{
+  "schedule_summary": "2-sentence plain English description of this plant's needs in this specific climate",
+  "watering": {
+    "spring_days": number,
+    "summer_days": number,
+    "fall_days": number,
+    "winter_days": number,
+    "notes": "specific watering technique note"
+  },
+  "fertilizer": {
+    "schedule": [
+      {
+        "phase": "phase name e.g. Early season",
+        "months": "month range e.g. April–June",
+        "product_type": "e.g. Balanced granular",
+        "npk": "e.g. 10-10-10",
+        "frequency": "e.g. Every 4 weeks",
+        "application": "how to apply",
+        "why": "one sentence explaining why this NPK ratio at this stage"
+      }
+    ],
+    "organic_alternatives": ["array of organic product alternatives"],
+    "climate_note": "specific fertilizer timing note for this climate zone",
+    "signs_of_overfeeding": "what to watch for",
+    "signs_of_underfeeding": "what to watch for"
+  },
+  "pruning": [
+    {
+      "task": "task description",
+      "timing": "month range",
+      "notes": "technique note"
+    }
+  ],
+  "seasonal_tasks": [
+    {
+      "task": "task description",
+      "month": "MM",
+      "priority": "high, medium, or low",
+      "outdoor_only": boolean
+    }
+  ],
+  "frost_sensitive": boolean,
+  "frost_action": "what to do before frost if applicable, or null",
+  "climate_warnings": ["array of specific warnings for this plant in this climate, or empty array"]
+}`
+```
+
+---
+
+## Database schema
+
+```sql
+CREATE TABLE users (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  email TEXT UNIQUE NOT NULL,
+  password_hash TEXT NOT NULL,
+  first_name TEXT,
+  postal_code TEXT,
+  climate_profile TEXT,  -- JSON string
+  is_premium INTEGER DEFAULT 0,
+  notification_time TEXT DEFAULT '08:00',
+  created_at DATETIME DEFAULT CURRENT_TIMESTAMP
+);
+
+CREATE TABLE plants (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  user_id INTEGER REFERENCES users(id) ON DELETE CASCADE,
+  common_name TEXT NOT NULL,
+  scientific_name TEXT,
+  nickname TEXT,
+  plant_type TEXT,
+  location_type TEXT,  -- indoor, outdoor, greenhouse, raised_bed, container
+  sun_requirements TEXT,
+  water_needs TEXT,
+  schedule TEXT,       -- full schedule JSON string from Claude
+  tag_photo_url TEXT,  -- the scanned tag image — always kept
+  plant_photo_url TEXT, -- optional photo of the actual plant
+  display_photo_url TEXT, -- computed: plant_photo_url ?? tag_photo_url ?? null
+  added_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+  last_updated DATETIME DEFAULT CURRENT_TIMESTAMP
+);
+
+CREATE TABLE tasks (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  plant_id INTEGER REFERENCES plants(id) ON DELETE CASCADE,
+  user_id INTEGER REFERENCES users(id) ON DELETE CASCADE,
+  task_type TEXT,      -- watering, fertilizing, pruning, seasonal, frost_alert
+  task_title TEXT,
+  task_detail TEXT,
+  npk_note TEXT,       -- populated for fertilizer tasks e.g. "Switch to 5-10-10"
+  due_date DATE NOT NULL,
+  completed_at DATETIME,
+  snoozed_until DATE,
+  created_at DATETIME DEFAULT CURRENT_TIMESTAMP
+);
+
+CREATE TABLE streaks (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  user_id INTEGER UNIQUE REFERENCES users(id) ON DELETE CASCADE,
+  current_streak INTEGER DEFAULT 0,
+  longest_streak INTEGER DEFAULT 0,
+  last_activity_date DATE
+);
+```
+
+When a plant is added, generate tasks for the next 90 days from the schedule JSON and insert into the tasks table. Regenerate when schedule changes or season changes.
+
+---
+
+## File structure
+
+```
+/client
+  /src
+    /components
+      TaskCard.jsx
+      PlantCard.jsx
+      WeekStrip.jsx
+      StreakCard.jsx
+      ClimatePill.jsx
+      BottomNav.jsx
+      LoadingPlant.jsx   -- animated growing plant SVG
+      EmptyState.jsx
+    /pages
+      Onboarding.jsx     -- welcome + postal code + first plant
+      Home.jsx           -- task dashboard
+      Garden.jsx         -- plant grid
+      PlantProfile.jsx   -- individual plant detail
+      AddPlant.jsx       -- scan + confirm + location + schedule
+      Settings.jsx
+    /styles
+      globals.css        -- CSS variables, font imports, base reset
+    /utils
+      api.js             -- fetch helpers
+      dates.js           -- season detection, date formatting
+      imageUtils.js      -- client-side compression
+  index.html
+  package.json
+
+/server
+  /routes
+    auth.js
+    plants.js
+    tasks.js
+    climate.js
+    upload.js
+  /middleware
+    auth.js              -- JWT verification
+  /db
+    setup.js             -- SQLite init + migrations
+  /ai
+    climate.js           -- postal code → climate profile
+    extract.js           -- tag photo → plant data
+    schedule.js          -- plant + climate → full schedule
+  /storage
+    imageStorage.js      -- save/retrieve uploaded images
+  index.js
+  package.json
+
+.env.example             -- ANTHROPIC_API_KEY, JWT_SECRET
+README.md
+```
+
+---
+
+## Screen-by-screen build specification
+
+---
+
+### SCREEN 1 — Onboarding (3 steps, new users only)
+
+**Step 1 — Welcome**
+Full cream background. Centred flex column layout with 32px padding.
+- Animated SVG sprout: a stem that grows upward from the bottom with two leaves that unfurl open. CSS keyframe, runs once on load. Monochrome forest green, 120px tall. Centred.
+- Playfair Display 600 32px forest: "Your garden, your climate, your schedule."
+- DM Sans 400 15px sage, margin-top 12px: "Sprout learns your local growing conditions and tells you exactly what to do, when."
+- Terracotta full-width button, 52px tall, 14px border-radius: "Get started →" DM Sans 500 16px white
+
+**Step 2 — Location**
+- Playfair Display 600 24px forest: "Where does your garden grow?"
+- DM Sans 400 14px sage: "Your postal or zip code lets us build schedules that work for your actual climate — not a generic one."
+- Text input: DM Sans 16px, cream background, 1.5px border forest, 12px border-radius, 16px padding. Placeholder: "e.g. M5V 2T6 or 90210"
+- Terracotta button: "Build my climate profile →"
+- Loading state: replace button with animated growing plant SVG + "Learning your climate..." in DM Sans 14px sage
+- Success state: show a result card — cream background, forest border, 12px border-radius, 16px padding — containing:
+  - "Zone [X]" Playfair Display 500 18px forest
+  - Frost dates and growing season in DM Sans 13px sage
+  - 2-sentence climate description in DM Sans 13px sage italic
+  - Terracotta button: "That's my garden →"
+- Error state: DM Sans 14px terracotta "We didn't recognise that code — double check and try again"
+
+**Step 3 — Add first plant**
+- Playfair Display 600 24px forest: "Add your first plant"
+- DM Sans 400 14px sage: "Scan the tag that came with it, or search by name."
+- Two equal-width option cards side by side, 12px gap:
+  - Left: camera icon (Lucide) + "Scan tag" — cream bg, 1.5px forest border, 16px border-radius, 80px tall, centred content, DM Sans 500 14px forest
+  - Right: search icon (Lucide) + "Search by name" — same styling
+- DM Sans 12px sage centred below: "You can always add more plants later"
+
+---
+
+### SCREEN 2 — Add Plant flow (3 steps)
+
+**Step A — Tag scan**
+Full-width upload area: dashed border `#8aab8c` 1.5px, 16px border-radius, 160px tall, cream background.
+- Camera icon (Lucide, 32px, sage) centred
+- "Tap to upload or take a photo" DM Sans 14px sage
+- On mobile: triggers file input with `accept="image/*" capture="environment"`
+- After photo selected: show thumbnail preview filling the upload area, object-fit cover
+- Terracotta button below: "Read this tag →"
+- Loading state: "Reading your tag..." with animated pulsing leaf icon
+- If scan fails or confidence is low: show sage-coloured message "We had trouble reading that — try searching by name instead" + a text input appears
+
+**Step B — Confirm & correct screen**
+- Tag photo displayed full-width, 180px tall, object-fit cover, 12px border-radius
+- Small sage italic DM Sans 12px below photo: "We've saved your tag photo — you'll always be able to find this plant in your garden."
+- Editable fields below (each field: label in DM Sans 11px sage uppercase, input in DM Sans 14px forest, 1px border `--border`, 8px border-radius, 12px padding):
+  - Plant name (pre-filled from extraction)
+  - Type (dropdown: Annual / Perennial / Shrub / Tree / Vegetable / Herb / Fruit / Houseplant / Succulent / Fern / Other)
+  - Sun needs (segmented: Full sun / Partial / Shade)
+  - Water needs (segmented: Low / Medium / High)
+  - Care notes (textarea, optional)
+- Section below fields, separated by a thin divider:
+  - Playfair Display 500 16px forest: "Now, show us your plant"
+  - DM Sans 400 13px sage: "Take a photo so you'll recognise it instantly in your garden."
+  - Full-width button: camera icon + "Take a photo of the plant" — cream bg, forest border, DM Sans 500 14px forest
+  - Sage text link below: "Skip for now →"
+- If plant photo taken: show preview, "Use this photo ✓" confirmation button in terracotta, "Retake" sage link
+- Terracotta button at bottom: "Looks right →"
+
+**Step C — Location type**
+- Playfair Display 600 22px forest: "Where does this plant live?"
+- 5 option cards in a 2+2+1 grid layout:
+  - Indoor · Outdoor · Greenhouse · Raised bed · Container
+  - Each: 70px tall, 12px border-radius, centred icon + label, cream bg, forest border 1px
+  - Selected state: forest bg, cream text, no border
+- Optional nickname input below: "Give it a nickname (optional)" — DM Sans 400 13px sage label, text input
+- Terracotta button: "Build my schedule →"
+- Loading state: full-screen overlay, cream background, animated growing plant SVG centred, "Building your schedule..." Playfair Display 500 18px forest below it, DM Sans 13px sage below that: "Tailoring it to Zone [X] and your [location type]..."
+
+---
+
+### SCREEN 3 — Home / Task dashboard
+
+**Header area (on cream, no card)**
+- DM Sans 500 11px sage uppercase letter-spaced: "WEDNESDAY, APRIL 29" (dynamic)
+- Playfair Display 600 28px forest, line-height 1.15: "Good morning, [first name]"
+- DM Sans 400 13px sage: "[N] tasks need attention today" (dynamic count)
+- Climate pill below: dark forest `#1a3a2a` background, fully rounded, inline-flex, 5px 12px padding, gap 6px between elements:
+  - Small clock SVG icon, sage colour
+  - "Zone [X]" — DM Sans 11px `#c8dbc9`
+  - 5px dot `#8aab8c`
+  - "Frost [date]"
+  - 5px dot
+  - "[N] growing days"
+
+**Weekly strip (between header and tasks)**
+7-day horizontal row, 16px outer padding, no card wrapper.
+Each day column (flex-1):
+- Day label: DM Sans 9px uppercase sage letter-spaced, e.g. "MON"
+- Circle 28px diameter, centred:
+  - Past completed: forest fill `#1a3a2a`, white checkmark SVG (stroke animation on complete)
+  - Today: terracotta fill `#c4622d`, white task count number, "today" in 8px terracotta below
+  - Future with tasks: outline only `#e8e4de`, sage number inside
+  - Future no tasks: outline `#e8e4de`, empty
+- Small descriptor below: "2 done" / "today" / "3 tasks" / empty — DM Sans 8px sage
+
+**Section header**
+"Today" — Playfair Display 500 16px forest
+Right side pill: "[N] tasks" — sage-light bg `#e8f0e8`, sage text, DM Sans 12px, fully rounded
+
+**Task cards**
+White `#fff` bg, 1px border `#e8e4de`, 16px border-radius, 14px padding, flex row, gap 12px, margin-bottom 8px.
+
+Left: icon container 36×36px, 10px border-radius
+- Watering: water-blue bg `#ddeef5`, water-drop SVG fill `#5aaac4`
+- Fertilizer: feed-amber bg `#fdf0dc`, seedling SVG fill `#d4922a`
+- Pruning: prune-green bg `#e8f0e0`, scissors SVG fill `#5a9e3a`
+- Seasonal: sage-light bg `#e8f0e8`, leaf SVG fill `#8aab8c`
+
+Middle (flex 1):
+- Plant identifier: DM Sans 500 11px sage uppercase letter-spaced: "ROMA TOMATO · PATIO"
+- If the plant has a display_photo_url: show 24px circular thumbnail here, inline before the identifier text, border 1.5px white
+- Task title: DM Sans 500 14px forest
+- Task detail: DM Sans 400 11px sage, line-height 1.4
+- [Fertilizer tasks only] NPK pill below detail: bg `#f5e6c0`, text `#8a5e1a`, DM Sans 500 10px, 6px horizontal padding, fully rounded. Content: small amber circle + NPK string e.g. "Switch to 5-10-10 this month"
+
+Right: completion circle 22×22px, border 1.5px `#c4e2c4`, border-radius 50%
+- On tap: draw checkmark via SVG stroke-dashoffset animation (300ms ease), then card fades + slides up (opacity 0 + translateY -8px, 250ms ease), task marked complete in DB
+
+Fertilizer card additional styling: bg `#fffbf5`, border `#f0d5a0`
+
+**Divider — this week**
+Thin line `#e0dbd4` with "This week" centred label, DM Sans 11px sage. This week's cards below at 75% opacity.
+
+**Streak card (bottom of scroll, below all tasks)**
+Full-width, forest→forest-mid gradient bg, 16px border-radius, 14px padding, flex row gap 14px.
+Left:
+- Streak number: Playfair Display 600 32px `#f5f0e8`
+- Row of 7 small rectangles (8×10px, 4px border-radius) below number: completed days terracotta `#c4622d`, remaining `#0f2218`
+- Subtle pulse animation on lit flames (scale 1→1.1→1, 2s loop, staggered)
+Right (DM Sans):
+- "Day streak" 13px `#8aab8c` weight 500
+- "You haven't missed a task in [N] days" 11px `#5a7a62`
+- "Keep it up — your garden thanks you" 11px `#5a7a62` margin-top 4px
+
+**Bottom navigation**
+5-item bar. Cream bg `#f5f0e8`, top border `#e0dbd4` 1px, 10px top padding, 20px bottom padding.
+Items: Today · Garden · [Centre add] · Discover · Profile
+Centre add button: 44×44px terracotta square, 14px border-radius, raised 18px above nav baseline, white plus icon. No text label on add button.
+Active text: forest DM Sans 500 10px. Inactive: sage DM Sans 400 10px.
+
+**Empty state — no tasks today**
+Centred on screen. SVG sun over leaves illustration. Playfair Display 500 18px forest: "All done for today." DM Sans 400 14px sage: "Your garden is well looked after. Check back tomorrow."
+
+---
+
+### SCREEN 4 — Garden grid
+
+16px outer padding. Filter chips row at top:
+- "All" / "Indoor" / "Outdoor" / "Needs attention" — pill shaped, DM Sans 12px
+- Active: forest bg cream text. Inactive: border only sage text.
+
+2-column grid, 12px gap.
+
+Each plant card: white bg, 1px border `#e8e4de`, 16px border-radius, overflow hidden.
+
+Top image area: 120px tall
+- If display_photo_url exists: actual photo, object-fit cover, full card width
+- If tag photo only: tag photo displayed, object-fit cover. No label needed in grid.
+- If no photo: cream bg `#f5f0e8`, centred leaf SVG illustration (monochrome forest green, different leaf shape per plant type)
+- Location badge: absolute top-right, 8px margin, forest bg, cream text DM Sans 10px, fully rounded pill
+
+Bottom area: 12px padding
+- Plant nickname OR common name: Playfair Display 500 14px forest
+- Scientific name if available: DM Sans 400 11px sage
+- Next task row: small task-type icon (16px, colour matched) + task text DM Sans 11px:
+  - Upcoming: sage text e.g. "Waters in 2 days"
+  - Due today: forest text e.g. "Water today"
+  - Overdue: terracotta dot prefix + terracotta text e.g. "Overdue · water now"
+
+Empty state — no plants:
+Centred. SVG empty garden bed with small sign. Playfair Display 500 18px forest: "Your garden is waiting." DM Sans 400 14px sage: "Add your first plant to get started." Terracotta button: "Add a plant"
+
+---
+
+### SCREEN 5 — Plant profile
+
+Back arrow (Lucide) left. Plant nickname in Playfair Display 600 22px forest centred. Edit icon (Lucide) right.
+
+**Hero area**
+Full-width, 200px tall, 16px border-radius, overflow hidden.
+- If plant_photo_url: show plant photo, object-fit cover
+- If only tag_photo_url: show tag photo, object-fit cover. Show pill bottom-left: semi-transparent dark bg, white DM Sans 10px: "Tag photo"
+- If neither: cream bg, large centred leaf SVG illustration
+Health badge bottom-right: green pill "Healthy" or amber pill "Needs attention" — DM Sans 11px, appropriate bg
+
+If both plant_photo_url AND tag_photo_url exist, show below hero:
+Small row: tag icon (Lucide) + "View original tag →" DM Sans 12px sage. Tapping opens tag photo full-screen with a close button.
+
+**Schedule summary**
+No card wrapper. DM Sans 400 14px sage italic, margin 16px 0. The 2-sentence AI-generated description.
+
+**Climate warnings**
+If any exist: amber bg `#fdf0dc`, amber left border 3px, 12px border-radius, 14px padding. DM Sans 13px `#8a5e1a`. Warning icon (Lucide) left of text. Only render if climate_warnings array is non-empty.
+
+**Care tabs**
+Horizontal scrollable row: Watering · Feeding · Pruning · Seasonal
+Active: forest 2px underline, forest text DM Sans 500 13px
+Inactive: sage text DM Sans 400 13px
+
+**Watering tab content**
+4 season cards in a 2×2 grid. Each: cream bg, border, 12px border-radius, 12px padding.
+- Season name: DM Sans 500 12px sage uppercase
+- "[N] days" Playfair Display 500 20px forest
+- Watering notes: DM Sans 400 11px sage below
+
+**Feeding tab content**
+Phase cards stacked vertically. Each:
+- Cream bg, amber left border 3px, 12px border-radius, 14px padding
+- Phase name: DM Sans 500 13px forest
+- Month range: DM Sans 400 11px sage
+- NPK badge: amber bg pill, DM Sans 500 11px amber-dark text
+- "Why": DM Sans 400 12px sage italic, margin-top 4px
+- Application note: DM Sans 400 11px sage
+Organic alternatives: row of small sage-coloured inline tags below all phases
+Climate note: amber callout box at bottom — same styling as climate warnings but smaller text
+
+Signs of over/underfeeding: two small expandable rows at bottom of tab. Chevron-down icon (Lucide). Collapsed by default.
+
+**Pruning tab content**
+Task list. Each item: task text DM Sans 400 13px forest + timing DM Sans 11px sage + notes DM Sans 400 11px sage italic. Divider between items.
+
+**Seasonal tab content**
+Grouped by month. Month header: DM Sans 500 12px sage uppercase. Tasks below each month as simple rows with priority dot (high=terracotta, medium=amber, low=sage).
+
+---
+
+### SCREEN 6 — Settings
+
+Playfair Display 600 22px forest: "Settings"
+
+Grouped sections with section labels DM Sans 11px sage uppercase:
+
+**Your garden**
+- "Postal / zip code" row → tapping opens an edit field. On save, regenerates climate profile and all schedules. Shows confirmation: "Updating all your schedules for [new zone]..."
+
+**Notifications**
+- "Daily reminder time" → time picker. DM Sans 14px forest. Current time shown right-aligned sage.
+- Toggle: "Task reminders" — on/off
+
+**Account**
+- Email address (display only)
+- "Sign out" — terracotta text, no border, DM Sans 500 14px
+
+**Upgrade** (free users only)
+Terracotta-bordered card, 16px border-radius, 16px padding:
+- Playfair Display 500 16px forest: "Unlock the full garden"
+- DM Sans 400 13px sage: "Unlimited plants, full schedules, seasonal updates and frost alerts."
+- "CA$5.99 / month — join the waitlist →" terracotta button
+- On tap: show email input, collect waitlist signup, store in DB
+
+---
+
+## Freemium gating
+
+**Free tier:**
+- Up to 5 plants (block adding 6th, show upgrade prompt)
+- Watering and feeding schedule only (pruning + seasonal tabs show a locked state)
+- Tag scanning and climate profile included — these are the hook, never gate them
+
+**Premium (CA$5.99/month):**
+- Unlimited plants
+- Full schedules including pruning, seasonal, frost alerts
+- Seasonal schedule auto-refresh
+
+**Gating implementation:**
+- `is_premium` boolean on user record
+- Check server-side on plant creation endpoint
+- On 6th plant attempt: return 403 with `upgrade_required: true`
+- Frontend catches this and shows upgrade modal: Playfair Display 500 20px forest "Your garden is growing 🌱" + upgrade copy + "Join the waitlist" CTA
+- Do NOT integrate Stripe in this build — collect email waitlist signups only and store in DB
+
+---
+
+## Image handling
+
+### Client-side compression (imageUtils.js)
+Before any upload, compress the image:
+- Max dimension: 800px on longest side
+- JPEG quality: 0.8
+- Use canvas API to resize + compress
+- Target file size: under 150kb per image
+
+### Upload endpoint (/server/routes/upload.js)
+- Multer handles multipart form data
+- After compression, save to /server/storage/uploads/ with a UUID filename
+- Return the file URL
+- Store as `tag_photo_url` or `plant_photo_url` on the plant record
+- Compute `display_photo_url` = plant_photo_url ?? tag_photo_url ?? null on every save
+
+### Display
+- All image displays use `object-fit: cover`
+- Always provide a graceful SVG leaf illustration fallback — never a broken image state
+- Leaf illustration: simple monochrome SVG, colour `#8aab8c`, varies slightly by plant type
+
+---
+
+## Micro-interactions and animations
+
+**Task completion:**
+1. Tap circle → SVG checkmark draws via stroke-dashoffset 0 to full length, 300ms ease
+2. Card fades (opacity 1→0) + slides up (translateY 0→-8px), 250ms ease after checkmark
+3. Streak count increments with a brief scale pulse on the number (scale 1→1.15→1, 200ms)
+
+**Page transitions:**
+All screens fade in: opacity 0→1, 200ms ease-out. No sliding.
+
+**Loading states — never show a bare spinner:**
+- "Learning your climate..." → animated growing plant (stem extends via SVG height animation, leaves rotate open via CSS transform)
+- "Building your schedule..." → same animation, full-screen overlay
+- "Reading your tag..." → pulsing leaf icon (scale 1→1.1→1, 800ms loop)
+- All loading copy in DM Sans 14px sage
+
+**Streak flames:**
+Subtle pulse on lit flame rectangles: scale 1→1.08→1, 2s loop, each flame staggered by 200ms.
+
+**Buttons:**
+Scale 0.97 on press, 100ms ease. Terracotta buttons only.
+
+**Bottom add button:**
+Scale 0.95 on tap, 100ms.
+
+---
+
+## Error handling — required for every Claude API call
+
+Wrap all three Claude functions in try/catch. Map errors to user-friendly messages:
+
+| Scenario | User message |
+|---|---|
+| Tag extraction fails | "Something went wrong reading that tag — try searching by name instead." |
+| confidence: low OR 2+ nulls | "We had trouble reading that tag. Search for your plant instead." |
+| Postal code doesn't resolve | "We didn't recognise that postal code — double-check it and try again." |
+| Schedule generation fails | "We couldn't build your schedule right now — tap to retry." |
+| Generic API error | "Something went wrong — please try again." |
+
+Never surface raw API errors, stack traces, or Claude error codes to the user.
+
+---
+
+## Task generation logic (/server/routes/plants.js)
+
+When a plant is saved with a completed schedule JSON:
+
+1. Parse `schedule.watering` → create watering tasks for next 90 days using the season-appropriate frequency (detect current season from date + climate first_frost/last_frost)
+2. Parse `schedule.fertilizer.schedule` → create fertilizer tasks at the phase-appropriate frequency, starting from the current month's phase
+3. Parse `schedule.pruning` → create pruning tasks for any timing windows in the next 90 days
+4. Parse `schedule.seasonal_tasks` → create any tasks whose month falls within the next 90 days
+5. If `schedule.frost_sensitive === true` → create a frost alert task for the date 2 weeks before `climate_profile.first_frost`
+
+Insert all tasks into the `tasks` table with correct `task_type`, `task_title`, `task_detail`, and `npk_note` (for fertilizer tasks, pull the current phase's NPK string).
+
+Regenerate tasks whenever:
+- The plant's location_type changes
+- The user's postal code changes (new climate profile)
+- Manually triggered by user from plant profile ("Refresh schedule" option in edit menu)
+
+---
+
+## Streak logic (/server/routes/tasks.js)
+
+When a task is marked complete:
+1. Check if user has any completed task today already
+2. If first completion today: check if last_activity_date was yesterday
+   - If yes: increment current_streak by 1
+   - If no (gap): reset current_streak to 1
+3. Update last_activity_date to today
+4. If current_streak > longest_streak: update longest_streak
+5. Return updated streak data to frontend
+
+---
+
+## Copy and voice guidelines
+
+The app should feel like it has a warm, knowledgeable voice — not corporate, not cutesy. Every piece of copy should sound like advice from a friend who actually gardens.
+
+Examples of correct vs incorrect copy:
+- ✓ "Your Monstera is thirsty" / ✗ "Watering reminder"  
+- ✓ "Frost is coming — time to bring your dahlias inside" / ✗ "Frost alert"
+- ✓ "Your tomatoes are going to love this summer" / ✗ "Schedule generated successfully"
+- ✓ "We've saved your tag photo — you'll always find this plant" / ✗ "Image uploaded"
+- ✓ "Your garden is waiting. Add your first plant." / ✗ "No plants found"
+- ✓ "All done for today. Your garden is well looked after." / ✗ "No pending tasks"
+
+---
+
+## Build order — follow this sequence exactly
+
+1. Global CSS (variables, font imports, base reset, box-sizing)
+2. SQLite database setup + migrations
+3. Express server + auth routes (register, login, JWT middleware)
+4. Three Claude AI utility functions (climate, extract, schedule)
+5. Upload route + image compression utility
+6. Onboarding flow: welcome → postal code + climate call → add first plant
+7. Add plant flow: tag scan → confirm & correct → location type → schedule generation → task generation
+8. Home screen: task dashboard + weekly strip + streak card + bottom nav
+9. Garden grid screen
+10. Plant profile screen with all 4 care tabs including full fertilizer tab
+11. Settings screen + freemium gating
+12. Animations, micro-interactions, empty states, loading states
+13. Error handling audit — verify every Claude call has a graceful fallback
+
+---
+
+## Pre-launch checklist — verify all of these before considering it done
+
+- [ ] Tag scan works on a real nursery plant tag photo (test with an actual tag image)
+- [ ] Climate profile generates correctly for Canadian postal codes: M5V, V6B, T2P, T2J
+- [ ] Outdoor plant gets a meaningfully different schedule than the same plant added as indoor
+- [ ] Tag photo is saved and displayed as the plant image when no plant photo is taken
+- [ ] Plant photo replaces tag photo as the display image when both exist
+- [ ] "View original tag" appears and works on profile when both photos exist
+- [ ] Task dashboard shows tasks from multiple plants in date order
+- [ ] Completing a task triggers checkmark animation, slides card out, updates streak
+- [ ] Weekly strip reflects correct completion state for past days
+- [ ] Streak card shows correct count and resets correctly after a missed day
+- [ ] Fertilizer tab shows NPK phases with correct switching logic
+- [ ] Free tier blocks adding a 6th plant and shows waitlist upgrade prompt
+- [ ] All Claude API errors are caught and shown as friendly messages — no raw errors
+- [ ] App is fully usable on a 375px mobile screen width
+- [ ] Playfair Display and DM Sans are loading correctly — no system font fallback visible
+- [ ] All colours match the defined CSS variables — no off-palette colours anywhere
+- [ ] Image upload compresses correctly — no uncompressed full-size phone photos stored

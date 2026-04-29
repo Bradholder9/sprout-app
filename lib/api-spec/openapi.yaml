@@ -3,20 +3,32 @@ info:
   # Do not change the title, if the title changes, the import paths will be broken
   title: Api
   version: 0.1.0
-  description: API specification
+  description: Sprout API specification
 servers:
   - url: /api
     description: Base API path
 tags:
   - name: health
     description: Health operations
+  - name: auth
+    description: Authentication operations
+  - name: users
+    description: User profile operations
+  - name: plants
+    description: Plant management
+  - name: tasks
+    description: Task management
+  - name: ai
+    description: AI operations
+  - name: upload
+    description: File upload operations
+
 paths:
   /healthz:
     get:
       operationId: healthCheck
       tags: [health]
       summary: Health check
-      description: Returns server health status
       responses:
         "200":
           description: Healthy
@@ -24,7 +36,396 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/HealthStatus"
+
+  /users/me:
+    get:
+      operationId: getMe
+      tags: [users]
+      summary: Get current user profile
+      security:
+        - BearerAuth: []
+      responses:
+        "200":
+          description: Current user
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/User"
+        "401":
+          description: Unauthorized
+    patch:
+      operationId: updateMe
+      tags: [users]
+      summary: Update current user profile
+      security:
+        - BearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/UpdateUserBody"
+      responses:
+        "200":
+          description: Updated user
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/User"
+
+  /users/me/climate:
+    post:
+      operationId: generateClimateProfile
+      tags: [ai]
+      summary: Generate climate profile from postal code
+      security:
+        - BearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/GenerateClimateBody"
+      responses:
+        "200":
+          description: Generated climate profile
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ClimateProfile"
+
+  /plants:
+    get:
+      operationId: listPlants
+      tags: [plants]
+      summary: List all plants for current user
+      security:
+        - BearerAuth: []
+      parameters:
+        - name: locationType
+          in: query
+          schema:
+            type: string
+        - name: needsAttention
+          in: query
+          schema:
+            type: boolean
+      responses:
+        "200":
+          description: List of plants
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: "#/components/schemas/Plant"
+    post:
+      operationId: createPlant
+      tags: [plants]
+      summary: Create a new plant
+      security:
+        - BearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/CreatePlantBody"
+      responses:
+        "201":
+          description: Created plant
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Plant"
+        "403":
+          description: Plant limit reached (free tier)
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/UpgradeRequired"
+
+  /plants/{plantId}:
+    get:
+      operationId: getPlant
+      tags: [plants]
+      summary: Get a single plant
+      security:
+        - BearerAuth: []
+      parameters:
+        - $ref: "#/components/parameters/PlantId"
+      responses:
+        "200":
+          description: Plant detail
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Plant"
+    patch:
+      operationId: updatePlant
+      tags: [plants]
+      summary: Update a plant
+      security:
+        - BearerAuth: []
+      parameters:
+        - $ref: "#/components/parameters/PlantId"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/UpdatePlantBody"
+      responses:
+        "200":
+          description: Updated plant
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Plant"
+    delete:
+      operationId: deletePlant
+      tags: [plants]
+      summary: Delete a plant
+      security:
+        - BearerAuth: []
+      parameters:
+        - $ref: "#/components/parameters/PlantId"
+      responses:
+        "204":
+          description: Deleted
+
+  /plants/{plantId}/schedule:
+    post:
+      operationId: generateSchedule
+      tags: [ai]
+      summary: Generate AI care schedule for a plant
+      security:
+        - BearerAuth: []
+      parameters:
+        - $ref: "#/components/parameters/PlantId"
+      responses:
+        "200":
+          description: Generated schedule
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Plant"
+
+  /ai/extract-tag:
+    post:
+      operationId: extractTag
+      tags: [ai]
+      summary: Extract plant info from a tag photo
+      security:
+        - BearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/ExtractTagBody"
+      responses:
+        "200":
+          description: Extracted plant data
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ExtractedPlantData"
+
+  /upload/tag-photo:
+    post:
+      operationId: uploadTagPhoto
+      tags: [upload]
+      summary: Upload a plant tag photo (base64)
+      security:
+        - BearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/UploadPhotoBody"
+      responses:
+        "200":
+          description: Uploaded file URL
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/UploadResult"
+
+  /upload/plant-photo:
+    post:
+      operationId: uploadPlantPhoto
+      tags: [upload]
+      summary: Upload a plant photo (base64)
+      security:
+        - BearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/UploadPhotoBody"
+      responses:
+        "200":
+          description: Uploaded file URL
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/UploadResult"
+
+  /tasks:
+    get:
+      operationId: listTasks
+      tags: [tasks]
+      summary: List tasks for current user
+      security:
+        - BearerAuth: []
+      parameters:
+        - name: date
+          in: query
+          schema:
+            type: string
+            description: Filter by date (YYYY-MM-DD)
+        - name: plantId
+          in: query
+          schema:
+            type: integer
+        - name: completed
+          in: query
+          schema:
+            type: boolean
+        - name: limit
+          in: query
+          schema:
+            type: integer
+            default: 50
+      responses:
+        "200":
+          description: List of tasks
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: "#/components/schemas/Task"
+
+  /tasks/{taskId}/complete:
+    post:
+      operationId: completeTask
+      tags: [tasks]
+      summary: Mark a task as complete
+      security:
+        - BearerAuth: []
+      parameters:
+        - $ref: "#/components/parameters/TaskId"
+      responses:
+        "200":
+          description: Updated task and streak
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/CompleteTaskResult"
+
+  /tasks/{taskId}/snooze:
+    post:
+      operationId: snoozeTask
+      tags: [tasks]
+      summary: Snooze a task
+      security:
+        - BearerAuth: []
+      parameters:
+        - $ref: "#/components/parameters/TaskId"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/SnoozeTaskBody"
+      responses:
+        "200":
+          description: Updated task
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Task"
+
+  /streak:
+    get:
+      operationId: getStreak
+      tags: [tasks]
+      summary: Get current user's streak
+      security:
+        - BearerAuth: []
+      responses:
+        "200":
+          description: Streak data
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Streak"
+
+  /dashboard/summary:
+    get:
+      operationId: getDashboardSummary
+      tags: [tasks]
+      summary: Get dashboard summary stats
+      security:
+        - BearerAuth: []
+      responses:
+        "200":
+          description: Dashboard summary
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/DashboardSummary"
+
+  /waitlist:
+    post:
+      operationId: joinWaitlist
+      tags: [users]
+      summary: Join the premium waitlist
+      security:
+        - BearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/JoinWaitlistBody"
+      responses:
+        "200":
+          description: Waitlist entry created
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success:
+                    type: boolean
+                required:
+                  - success
+
 components:
+  securitySchemes:
+    BearerAuth:
+      type: http
+      scheme: bearer
+
+  parameters:
+    PlantId:
+      name: plantId
+      in: path
+      required: true
+      schema:
+        type: integer
+    TaskId:
+      name: taskId
+      in: path
+      required: true
+      schema:
+        type: integer
+
   schemas:
     HealthStatus:
       type: object
@@ -34,3 +435,395 @@ components:
       required:
         - status
 
+    User:
+      type: object
+      properties:
+        id:
+          type: integer
+        clerkUserId:
+          type: string
+        email:
+          type: string
+        firstName:
+          type: string
+          nullable: true
+        postalCode:
+          type: string
+          nullable: true
+        climateProfile:
+          $ref: "#/components/schemas/ClimateProfile"
+          nullable: true
+        isPremium:
+          type: boolean
+        notificationTime:
+          type: string
+        createdAt:
+          type: string
+      required:
+        - id
+        - clerkUserId
+        - email
+        - isPremium
+        - notificationTime
+        - createdAt
+
+    UpdateUserBody:
+      type: object
+      properties:
+        firstName:
+          type: string
+        postalCode:
+          type: string
+        notificationTime:
+          type: string
+
+    ClimateProfile:
+      type: object
+      properties:
+        zone:
+          type: string
+        koppen:
+          type: string
+        climateDescription:
+          type: string
+        firstFrost:
+          type: string
+        lastFrost:
+          type: string
+        summerHighAvgC:
+          type: number
+        winterLowAvgC:
+          type: number
+        annualRainfallMm:
+          type: number
+        growingSeasonDays:
+          type: integer
+      required:
+        - zone
+        - koppen
+        - climateDescription
+        - firstFrost
+        - lastFrost
+        - summerHighAvgC
+        - winterLowAvgC
+        - annualRainfallMm
+        - growingSeasonDays
+
+    GenerateClimateBody:
+      type: object
+      properties:
+        postalCode:
+          type: string
+      required:
+        - postalCode
+
+    Plant:
+      type: object
+      properties:
+        id:
+          type: integer
+        userId:
+          type: integer
+        commonName:
+          type: string
+        scientificName:
+          type: string
+          nullable: true
+        nickname:
+          type: string
+          nullable: true
+        plantType:
+          type: string
+          nullable: true
+        locationType:
+          type: string
+          nullable: true
+        sunRequirements:
+          type: string
+          nullable: true
+        waterNeeds:
+          type: string
+          nullable: true
+        schedule:
+          type: object
+          nullable: true
+          additionalProperties: true
+        tagPhotoUrl:
+          type: string
+          nullable: true
+        plantPhotoUrl:
+          type: string
+          nullable: true
+        displayPhotoUrl:
+          type: string
+          nullable: true
+        nextTask:
+          nullable: true
+          allOf:
+            - $ref: "#/components/schemas/Task"
+        addedAt:
+          type: string
+        lastUpdated:
+          type: string
+      required:
+        - id
+        - userId
+        - commonName
+        - addedAt
+        - lastUpdated
+
+    CreatePlantBody:
+      type: object
+      properties:
+        commonName:
+          type: string
+        scientificName:
+          type: string
+        nickname:
+          type: string
+        plantType:
+          type: string
+        locationType:
+          type: string
+        sunRequirements:
+          type: string
+        waterNeeds:
+          type: string
+        careNotes:
+          type: string
+        tagPhotoUrl:
+          type: string
+        plantPhotoUrl:
+          type: string
+      required:
+        - commonName
+
+    UpdatePlantBody:
+      type: object
+      properties:
+        commonName:
+          type: string
+        scientificName:
+          type: string
+        nickname:
+          type: string
+        plantType:
+          type: string
+        locationType:
+          type: string
+        sunRequirements:
+          type: string
+        waterNeeds:
+          type: string
+        tagPhotoUrl:
+          type: string
+        plantPhotoUrl:
+          type: string
+
+    Task:
+      type: object
+      properties:
+        id:
+          type: integer
+        plantId:
+          type: integer
+        userId:
+          type: integer
+        taskType:
+          type: string
+        taskTitle:
+          type: string
+        taskDetail:
+          type: string
+          nullable: true
+        npkNote:
+          type: string
+          nullable: true
+        dueDate:
+          type: string
+        completedAt:
+          type: string
+          nullable: true
+        snoozedUntil:
+          type: string
+          nullable: true
+        plantName:
+          type: string
+          nullable: true
+        plantLocationType:
+          type: string
+          nullable: true
+        plantDisplayPhotoUrl:
+          type: string
+          nullable: true
+        createdAt:
+          type: string
+      required:
+        - id
+        - plantId
+        - userId
+        - taskType
+        - taskTitle
+        - dueDate
+        - createdAt
+
+    CompleteTaskResult:
+      type: object
+      properties:
+        task:
+          $ref: "#/components/schemas/Task"
+        streak:
+          $ref: "#/components/schemas/Streak"
+      required:
+        - task
+        - streak
+
+    SnoozeTaskBody:
+      type: object
+      properties:
+        snoozedUntil:
+          type: string
+      required:
+        - snoozedUntil
+
+    Streak:
+      type: object
+      properties:
+        currentStreak:
+          type: integer
+        longestStreak:
+          type: integer
+        lastActivityDate:
+          type: string
+          nullable: true
+        weeklyActivity:
+          type: array
+          items:
+            type: object
+            properties:
+              date:
+                type: string
+              completed:
+                type: boolean
+              taskCount:
+                type: integer
+            required:
+              - date
+              - completed
+              - taskCount
+      required:
+        - currentStreak
+        - longestStreak
+
+    DashboardSummary:
+      type: object
+      properties:
+        todayTaskCount:
+          type: integer
+        overdueCount:
+          type: integer
+        plantCount:
+          type: integer
+        completedTodayCount:
+          type: integer
+        weeklyActivity:
+          type: array
+          items:
+            type: object
+            properties:
+              date:
+                type: string
+              taskCount:
+                type: integer
+              completedCount:
+                type: integer
+            required:
+              - date
+              - taskCount
+              - completedCount
+      required:
+        - todayTaskCount
+        - overdueCount
+        - plantCount
+        - completedTodayCount
+        - weeklyActivity
+
+    ExtractTagBody:
+      type: object
+      properties:
+        imageBase64:
+          type: string
+        mimeType:
+          type: string
+      required:
+        - imageBase64
+
+    ExtractedPlantData:
+      type: object
+      properties:
+        commonName:
+          type: string
+          nullable: true
+        scientificName:
+          type: string
+          nullable: true
+        plantType:
+          type: string
+          nullable: true
+        sunRequirements:
+          type: string
+          nullable: true
+        waterNeeds:
+          type: string
+          nullable: true
+        matureHeightCm:
+          type: number
+          nullable: true
+        careNotes:
+          type: string
+          nullable: true
+        confidence:
+          type: string
+          enum: [high, medium, low]
+        needsFallback:
+          type: boolean
+      required:
+        - confidence
+        - needsFallback
+
+    UploadPhotoBody:
+      type: object
+      properties:
+        imageBase64:
+          type: string
+        mimeType:
+          type: string
+      required:
+        - imageBase64
+
+    UploadResult:
+      type: object
+      properties:
+        url:
+          type: string
+      required:
+        - url
+
+    UpgradeRequired:
+      type: object
+      properties:
+        error:
+          type: string
+        upgradeRequired:
+          type: boolean
+      required:
+        - error
+        - upgradeRequired
+
+    JoinWaitlistBody:
+      type: object
+      properties:
+        email:
+          type: string
+      required:
+        - email
