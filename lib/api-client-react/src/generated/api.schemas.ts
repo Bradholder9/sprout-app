@@ -11,14 +11,28 @@ export interface HealthStatus {
 
 export interface ClimateProfile {
   zone: string;
+  zoneCanada?: string | null;
+  zoneUsda: string;
   koppen: string;
+  climateType?: string;
   climateDescription: string;
-  firstFrost: string;
-  lastFrost: string;
+  firstFrost?: string | null;
+  lastFrost?: string | null;
+  lastFrostSafe?: string | null;
   summerHighAvgC: number;
   winterLowAvgC: number;
   annualRainfallMm: number;
   growingSeasonDays: number;
+  climateDataVerified?: boolean;
+  dataSource?: string;
+  frostFree?: boolean;
+  city?: string | null;
+  province?: string | null;
+  country?: string | null;
+  displayName?: string | null;
+  formattedAddress?: string | null;
+  lat?: number | null;
+  lon?: number | null;
 }
 
 export interface User {
@@ -27,6 +41,10 @@ export interface User {
   email: string;
   firstName?: string | null;
   postalCode?: string | null;
+  city?: string | null;
+  provinceState?: string | null;
+  country?: string | null;
+  locationDisplay?: string | null;
   climateProfile?: ClimateProfile | null;
   isPremium: boolean;
   notificationTime: string;
@@ -35,12 +53,13 @@ export interface User {
 
 export interface UpdateUserBody {
   firstName?: string;
-  postalCode?: string;
   notificationTime?: string;
 }
 
 export interface GenerateClimateBody {
-  postalCode: string;
+  city: string;
+  provinceOrState: string;
+  country: string;
 }
 
 export type PlantSchedule = { [key: string]: unknown } | null;

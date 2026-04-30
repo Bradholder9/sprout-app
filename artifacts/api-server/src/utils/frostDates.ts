@@ -1,12 +1,14 @@
 const OPEN_METEO_ARCHIVE = "https://archive-api.open-meteo.com/v1/archive";
 
 export interface FrostDates {
-  lastFrostAvg: string;
-  lastFrostSafe: string;
-  firstFrostAvg: string;
+  lastFrostAvg: string | null;
+  lastFrostSafe: string | null;
+  firstFrostAvg: string | null;
   growingSeasonDays: number;
   yearsAnalyzed: number;
   dataSource: string;
+  frostFree: boolean;
+  probabilityNote?: string;
 }
 
 export async function getVerifiedFrostDates(
@@ -45,7 +47,6 @@ function getDayOfYear(date: Date): number {
 }
 
 function dayOfYearToMonthDay(dayOfYear: number): string {
-  // Use 2001 (non-leap year) for consistency
   const d = new Date(2001, 0, dayOfYear);
   const mm = String(d.getMonth() + 1).padStart(2, "0");
   const dd = String(d.getDate()).padStart(2, "0");
@@ -84,14 +85,12 @@ function calculateFrostDates(
     if (temp === null) continue;
     if (!byYear[year]) byYear[year] = { lastSpringFrost: null, firstFallFrost: null };
 
-    // Spring (Jan–Jun): track latest frost date
     if (month >= 1 && month <= 6 && temp <= 0) {
       if (!byYear[year].lastSpringFrost || doy > byYear[year].lastSpringFrost!.dayOfYear) {
         byYear[year].lastSpringFrost = { dayOfYear: doy };
       }
     }
 
-    // Fall (Jul–Dec): track earliest frost date
     if (month >= 7 && month <= 12 && temp <= 0) {
       if (!byYear[year].firstFallFrost || doy < byYear[year].firstFallFrost!.dayOfYear) {
         byYear[year].firstFallFrost = { dayOfYear: doy };
@@ -107,9 +106,22 @@ function calculateFrostDates(
     .filter((y) => y.firstFallFrost !== null)
     .map((y) => y.firstFallFrost!.dayOfYear);
 
+  // Fewer than 5 frost years in 30 years = effectively frost-free
+  if (springDays.length < 5) {
+    return {
+      lastFrostAvg: null,
+      lastFrostSafe: null,
+      firstFrostAvg: null,
+      growingSeasonDays: 365,
+      frostFree: true,
+      yearsAnalyzed: Object.keys(byYear).length,
+      dataSource: "ERA5-Land reanalysis 1991–2020 via Open-Meteo",
+      probabilityNote: "This location rarely or never experiences frost.",
+    };
+  }
+
   const avgSpring = Math.round(average(springDays));
-  const avgFall = Math.round(average(fallDays));
-  // 80th percentile = only 20% chance of frost after this date
+  const avgFall = fallDays.length > 0 ? Math.round(average(fallDays)) : avgSpring + 180;
   const safeSpring = Math.round(percentile(springDays, 80));
 
   return {
@@ -117,6 +129,7 @@ function calculateFrostDates(
     lastFrostSafe: dayOfYearToMonthDay(safeSpring),
     firstFrostAvg: dayOfYearToMonthDay(avgFall),
     growingSeasonDays: avgFall - avgSpring,
+    frostFree: false,
     yearsAnalyzed: Object.keys(byYear).length,
     dataSource: "ERA5-Land reanalysis 1991–2020 via Open-Meteo",
   };

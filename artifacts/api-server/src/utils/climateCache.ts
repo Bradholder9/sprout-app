@@ -5,16 +5,17 @@ interface CacheEntry {
 
 const cache = new Map<string, CacheEntry>();
 
-function normalizeKey(postalCode: string): string {
-  return postalCode.trim().toUpperCase().replace(/\s/g, "");
+function buildKey(city: string, provinceOrState: string, country: string): string {
+  return `${city.trim().toLowerCase()}_${provinceOrState.trim().toLowerCase()}_${country.trim().toLowerCase()}`
+    .replace(/\s+/g, "_");
 }
 
-export function getCached(postalCode: string): unknown | null {
-  return cache.get(normalizeKey(postalCode))?.data ?? null;
+export function getCached(city: string, provinceOrState: string, country: string): unknown | null {
+  return cache.get(buildKey(city, provinceOrState, country))?.data ?? null;
 }
 
-export function setCached(postalCode: string, data: unknown): void {
-  cache.set(normalizeKey(postalCode), {
+export function setCached(city: string, provinceOrState: string, country: string, data: unknown): void {
+  cache.set(buildKey(city, provinceOrState, country), {
     data,
     cachedAt: new Date().toISOString(),
   });

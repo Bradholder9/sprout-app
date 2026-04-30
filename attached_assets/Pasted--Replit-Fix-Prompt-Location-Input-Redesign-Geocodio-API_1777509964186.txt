@@ -1,0 +1,608 @@
+# Replit Fix Prompt — Location Input Redesign + Geocodio API
+
+## Replace postal code input with city + province/state, swap Nominatim for Geocodio
+
+The Geocodio API key is stored in Replit Secrets as `geocodia_api`.
+Use `process.env.geocodia_api` everywhere in the code to access it.
+Do not use any other variable name for this key.
+
+The current postal code geocoding is broken for Canadian users — Nominatim does
+not have reliable Canadian postal code data and is resolving N3L 0L6 (New Hamburg,
+Ontario) to eastern Kentucky. This fix replaces the entire location input model
+with a city + province/state approach using Geocodio for geocoding, which is
+built for production Canadian and US address lookup.
+
+-----
+
+## Step 1 — Replace /server/utils/geocode.js entirely
+
+Delete the existing geocode.js and replace with this:
+
+```javascript
+/**
+ * City + province/state to coordinates using Geocodio.
+ * Geocodio is purpose-built for Canadian and US address lookup.
+ * Free tier: 2,500 lookups/day, no credit card, commercial use permitted.
+ * Unlike Nominatim, Geocodio has authoritative Canadian location data.
+ * API key stored in Replit Secrets as: geocodia_api
+ */
+
+const GEOCODIO_BASE = 'https://api.geocod.io/v1.12/geocode';
+
+async function cityToCoords(city, provinceOrState, country) {
+  const apiKey = process.env.geocodia_api;
+
+  if (!apiKey) {
+    throw new Error('geocodia_api secret not found in environment');
+  }
+
+  const countryCode = country === 'Canada' ? 'CA' : 'US';
+  const query = `${city.trim()}, ${provinceOrState.trim()}, ${country}`;
+
+  const url = new URL(GEOCODIO_BASE);
+  url.searchParams.set('q', query);
+  url.searchParams.set('api_key', apiKey);
+  url.searchParams.set('country', countryCode);
+  url.searchParams.set('limit', '1');
+
+  const response = await fetch(url.toString());
+
+  if (!response.ok) {
+    throw new Error(`Geocodio request failed: ${response.status}`);
+  }
+
+  const data = await response.json();
+
+  if (!data.results || data.results.length === 0) {
+    throw new Error('LOCATION_NOT_FOUND');
+  }
+
+  const result = data.results[0];
+  const location = result.location;
+  const components = result.address_components;
+
+  return {
+    lat: location.lat,
+    lon: location.lng,
+    city: components.city || city,
+    province: components.state || provinceOrState,
+    country: country,
+    displayName: `${components.city || city}, ${components.state || provinceOrState}`,
+    formattedAddress: result.formatted_address,
+    accuracy: result.accuracy,
+    accuracyType: result.accuracy_type
+  };
+}
+
+// Canadian provinces and territories for the dropdown
+const CANADIAN_PROVINCES = [
+  { code: 'AB', name: 'Alberta' },
+  { code: 'BC', name: 'British Columbia' },
+  { code: 'MB', name: 'Manitoba' },
+  { code: 'NB', name: 'New Brunswick' },
+  { code: 'NL', name: 'Newfoundland and Labrador' },
+  { code: 'NS', name: 'Nova Scotia' },
+  { code: 'NT', name: 'Northwest Territories' },
+  { code: 'NU', name: 'Nunavut' },
+  { code: 'ON', name: 'Ontario' },
+  { code: 'PE', name: 'Prince Edward Island' },
+  { code: 'QC', name: 'Quebec' },
+  { code: 'SK', name: 'Saskatchewan' },
+  { code: 'YT', name: 'Yukon' }
+];
+
+// US states for cross-border support
+const US_STATES = [
+  { code: 'AL', name: 'Alabama' },
+  { code: 'AK', name: 'Alaska' },
+  { code: 'AZ', name: 'Arizona' },
+  { code: 'AR', name: 'Arkansas' },
+  { code: 'CA', name: 'California' },
+  { code: 'CO', name: 'Colorado' },
+  { code: 'CT', name: 'Connecticut' },
+  { code: 'DE', name: 'Delaware' },
+  { code: 'FL', name: 'Florida' },
+  { code: 'GA', name: 'Georgia' },
+  { code: 'HI', name: 'Hawaii' },
+  { code: 'ID', name: 'Idaho' },
+  { code: 'IL', name: 'Illinois' },
+  { code: 'IN', name: 'Indiana' },
+  { code: 'IA', name: 'Iowa' },
+  { code: 'KS', name: 'Kansas' },
+  { code: 'KY', name: 'Kentucky' },
+  { code: 'LA', name: 'Louisiana' },
+  { code: 'ME', name: 'Maine' },
+  { code: 'MD', name: 'Maryland' },
+  { code: 'MA', name: 'Massachusetts' },
+  { code: 'MI', name: 'Michigan' },
+  { code: 'MN', name: 'Minnesota' },
+  { code: 'MS', name: 'Mississippi' },
+  { code: 'MO', name: 'Missouri' },
+  { code: 'MT', name: 'Montana' },
+  { code: 'NE', name: 'Nebraska' },
+  { code: 'NV', name: 'Nevada' },
+  { code: 'NH', name: 'New Hampshire' },
+  { code: 'NJ', name: 'New Jersey' },
+  { code: 'NM', name: 'New Mexico' },
+  { code: 'NY', name: 'New York' },
+  { code: 'NC', name: 'North Carolina' },
+  { code: 'ND', name: 'North Dakota' },
+  { code: 'OH', name: 'Ohio' },
+  { code: 'OK', name: 'Oklahoma' },
+  { code: 'OR', name: 'Oregon' },
+  { code: 'PA', name: 'Pennsylvania' },
+  { code: 'RI', name: 'Rhode Island' },
+  { code: 'SC', name: 'South Carolina' },
+  { code: 'SD', name: 'South Dakota' },
+  { code: 'TN', name: 'Tennessee' },
+  { code: 'TX', name: 'Texas' },
+  { code: 'UT', name: 'Utah' },
+  { code: 'VT', name: 'Vermont' },
+  { code: 'VA', name: 'Virginia' },
+  { code: 'WA', name: 'Washington' },
+  { code: 'WV', name: 'West Virginia' },
+  { code: 'WI', name: 'Wisconsin' },
+  { code: 'WY', name: 'Wyoming' }
+];
+
+module.exports = { cityToCoords, CANADIAN_PROVINCES, US_STATES };
+```
+
+-----
+
+## Step 2 — Update /server/ai/climate.js
+
+Replace the postalCodeToCoords call with cityToCoords. The API key is accessed
+via process.env.geocodia_api inside geocode.js — do not reference it again here.
+
+```javascript
+const { cityToCoords } = require('../utils/geocode');
+const { getVerifiedFrostDates } = require('../utils/frostDates');
+const Anthropic = require('@anthropic-ai/sdk');
+
+const client = new Anthropic();
+
+async function generateClimateProfile(city, provinceOrState, country) {
+
+  // Step 1: Geocode the city using Geocodio
+  let coords;
+  try {
+    coords = await cityToCoords(city, provinceOrState, country);
+  } catch (err) {
+    if (err.message === 'LOCATION_NOT_FOUND') {
+      throw new Error('LOCATION_NOT_FOUND');
+    }
+    throw new Error('GEOCODING_FAILED');
+  }
+
+  // Step 2: Get verified frost dates from Open-Meteo climate data
+  let frostData;
+  try {
+    frostData = await getVerifiedFrostDates(coords.lat, coords.lon);
+  } catch (err) {
+    console.warn('Climate API failed, will use Claude estimate:', err.message);
+    frostData = null;
+  }
+
+  // Step 3: Build the frost context to pass to Claude
+  const frostContext = frostData
+    ? `The verified frost dates for this exact location, calculated from 30 years
+       of ERA5 climate reanalysis data (1991-2020), are:
+       - Average last spring frost: ${frostData.last_frost_avg} (50% probability)
+       - Safe last spring frost (80% confidence): ${frostData.last_frost_safe}
+       - Average first fall frost: ${frostData.first_frost_avg}
+       - Growing season: approximately ${frostData.growing_season_days} days
+
+       Use EXACTLY these dates in your response. Do not estimate, adjust, or
+       replace these dates with zone-based averages. They are verified data,
+       not estimates.`
+    : `Frost date data is unavailable for this location. Provide your best
+       estimate based on the location and climate zone, and set
+       climate_data_verified to false in your response.`;
+
+  const systemPrompt = `You are a horticultural climate expert with deep knowledge
+of Canadian and North American growing conditions. Return only valid JSON,
+no markdown, no preamble, no explanation outside the JSON structure.
+
+CRITICAL: Canadian hardiness zones use Natural Resources Canada methodology,
+which differs from USDA zones. A Canadian Zone 6a and a USDA Zone 6a are NOT
+identical — do not conflate them. When identifying the hardiness zone for a
+Canadian location, use the NRC Canadian zone system.`;
+
+  const userPrompt = `Generate a climate profile for this location:
+
+Location: ${coords.city}, ${coords.province}, ${coords.country}
+Coordinates: ${coords.lat.toFixed(4)}, ${coords.lon.toFixed(4)}
+
+${frostContext}
+
+Return this exact JSON structure:
+{
+  "zone_canada": "Canadian NRC hardiness zone if Canadian location e.g. '6a', or null if US",
+  "zone_usda": "USDA hardiness zone e.g. '6a'",
+  "zone_display": "Zone to show users — use Canadian zone for Canadian locations",
+  "koppen": "Köppen climate classification code e.g. 'Dfb'",
+  "climate_type": "Plain English climate type e.g. 'Humid Continental'",
+  "climate_description": "2-3 sentences describing what this climate means for a gardener at this specific location. Mention the city by name. Include key seasonal characteristics.",
+  "last_frost_avg": "${frostData ? frostData.last_frost_avg : 'MM-DD'}",
+  "last_frost_safe": "${frostData ? frostData.last_frost_safe : 'MM-DD'}",
+  "first_frost_avg": "${frostData ? frostData.first_frost_avg : 'MM-DD'}",
+  "growing_season_days": ${frostData ? frostData.growing_season_days : 0},
+  "summer_high_avg_c": number,
+  "winter_low_avg_c": number,
+  "annual_rainfall_mm": number,
+  "climate_data_verified": ${frostData ? 'true' : 'false'},
+  "data_source": "${frostData ? 'ERA5-Land reanalysis 1991-2020 via Open-Meteo' : 'Claude estimate — climate API unavailable'}"
+}`;
+
+  const response = await client.messages.create({
+    model: 'claude-sonnet-4-20250514',
+    max_tokens: 1000,
+    messages: [{ role: 'user', content: userPrompt }],
+    system: systemPrompt
+  });
+
+  const text = response.content
+    .filter(b => b.type === 'text')
+    .map(b => b.text)
+    .join('');
+
+  const clean = text.replace(/```json|```/g, '').trim();
+  const profile = JSON.parse(clean);
+
+  // Always overwrite frost fields with verified data — Claude cannot override them
+  if (frostData) {
+    profile.last_frost_avg = frostData.last_frost_avg;
+    profile.last_frost_safe = frostData.last_frost_safe;
+    profile.first_frost_avg = frostData.first_frost_avg;
+    profile.growing_season_days = frostData.growing_season_days;
+    profile.years_analyzed = frostData.years_analyzed;
+    profile.climate_data_verified = true;
+    profile.data_source = frostData.data_source;
+  }
+
+  // Attach coordinates and location for use elsewhere
+  profile.lat = coords.lat;
+  profile.lon = coords.lon;
+  profile.city = coords.city;
+  profile.province = coords.province;
+  profile.country = coords.country;
+  profile.displayName = coords.displayName;
+  profile.formattedAddress = coords.formattedAddress;
+
+  return profile;
+}
+
+module.exports = { generateClimateProfile };
+```
+
+-----
+
+## Step 3 — Update the database schema
+
+Run these migrations to replace postal_code with city-based location fields:
+
+```sql
+ALTER TABLE users ADD COLUMN city TEXT;
+ALTER TABLE users ADD COLUMN province_state TEXT;
+ALTER TABLE users ADD COLUMN country TEXT DEFAULT 'Canada';
+ALTER TABLE users ADD COLUMN location_display TEXT;
+```
+
+Keep the existing postal_code column — do not delete it yet. Just stop
+writing to it. Remove it in a future migration once everything is confirmed stable.
+
+-----
+
+## Step 4 — Update /server/routes/climate.js
+
+```javascript
+const { generateClimateProfile } = require('../ai/climate');
+const { getCached, setCached } = require('../utils/climateCache');
+
+router.post('/climate-profile', authenticateToken, async (req, res) => {
+  const { city, provinceOrState, country } = req.body;
+
+  // Validation
+  if (!city || city.trim().length < 2) {
+    return res.status(400).json({
+      error: 'Please enter your city name.'
+    });
+  }
+  if (!provinceOrState) {
+    return res.status(400).json({
+      error: 'Please select your province or state.'
+    });
+  }
+  if (!country || !['Canada', 'United States'].includes(country)) {
+    return res.status(400).json({
+      error: 'Please select Canada or United States.'
+    });
+  }
+
+  // Check cache first — climate data for a city doesn't change
+  const cached = getCached(city, provinceOrState, country);
+  if (cached) {
+    // Still save to the user record even on cache hit
+    await db.run(
+      `UPDATE users SET city = ?, province_state = ?, country = ?,
+       location_display = ?, climate_profile = ? WHERE id = ?`,
+      [cached.data.city, cached.data.province, country,
+       cached.data.displayName, JSON.stringify(cached.data), req.user.id]
+    );
+    return res.json({ success: true, profile: cached.data });
+  }
+
+  try {
+    const profile = await generateClimateProfile(
+      city.trim(),
+      provinceOrState.trim(),
+      country
+    );
+
+    // Save to database
+    await db.run(
+      `UPDATE users SET city = ?, province_state = ?, country = ?,
+       location_display = ?, climate_profile = ? WHERE id = ?`,
+      [
+        profile.city,
+        profile.province,
+        country,
+        profile.displayName,
+        JSON.stringify(profile),
+        req.user.id
+      ]
+    );
+
+    // Cache it
+    setCached(city, provinceOrState, country, profile);
+
+    res.json({ success: true, profile });
+
+  } catch (err) {
+    console.error('Climate profile error:', err.message);
+
+    if (err.message === 'LOCATION_NOT_FOUND') {
+      return res.status(422).json({
+        error: `We couldn't find ${city}, ${provinceOrState} — check the spelling and try again.`
+      });
+    }
+    if (err.message === 'GEOCODING_FAILED') {
+      return res.status(503).json({
+        error: "We couldn't look up that location right now — please try again."
+      });
+    }
+
+    res.status(500).json({
+      error: "Something went wrong building your climate profile — please try again."
+    });
+  }
+});
+```
+
+-----
+
+## Step 5 — Update /server/utils/climateCache.js
+
+```javascript
+const cache = new Map();
+
+function getCacheKey(city, provinceOrState, country) {
+  return `${city.trim().toLowerCase()}_${provinceOrState.trim().toLowerCase()}_${country.trim().toLowerCase()}`
+    .replace(/\s+/g, '_');
+}
+
+function getCached(city, provinceOrState, country) {
+  const key = getCacheKey(city, provinceOrState, country);
+  return cache.get(key) || null;
+}
+
+function setCached(city, provinceOrState, country, data) {
+  const key = getCacheKey(city, provinceOrState, country);
+  cache.set(key, { data, cachedAt: new Date().toISOString() });
+}
+
+module.exports = { getCached, setCached };
+```
+
+-----
+
+## Step 6 — Rebuild the location input UI
+
+### Onboarding Step 2 — location screen
+
+Replace the single postal code text input with this three-field layout.
+The page heading stays: Playfair Display 600 24px forest “Where does your garden grow?”
+Subtext stays: DM Sans 400 14px sage “Tell us your city and we’ll build schedules
+that work for your actual climate — not a generic one.”
+
+**Field 1 — Country toggle**
+Two large pill buttons side by side, full width, 8px gap between them:
+
+- Left: “🍁 Canada”
+- Right: “🇺🇸 United States”
+- Selected: forest background `#1a3a2a`, cream text `#f5f0e8`, DM Sans 500 14px
+- Unselected: cream background `#f5f0e8`, 1.5px forest border, forest text, DM Sans 400 14px
+- Default selected: Canada
+- On toggle: province/state list below updates accordingly
+
+**Field 2 — City input**
+Label: DM Sans 11px sage uppercase letter-spaced “YOUR CITY”
+Input field: DM Sans 400 16px forest, cream background `#f5f0e8`, 1.5px border
+forest `#1a3a2a`, 12px border-radius, 16px padding
+Placeholder text: “e.g. Paris”
+Plain text input — no autocomplete API needed
+
+**Field 3 — Province / State selector**
+Label: DM Sans 11px sage uppercase “PROVINCE” when Canada is selected,
+“STATE” when United States is selected. Updates dynamically on country toggle.
+
+Display as a scrollable grid of pill buttons, 3 columns:
+
+- Each pill shows the 2-letter code: ON, BC, AB, QC etc.
+- Unselected pill: cream bg `#f5f0e8`, 1px border `#e8e4de`, DM Sans 400 13px sage
+- Selected pill: forest bg `#1a3a2a`, cream text `#f5f0e8`, DM Sans 500 13px
+- Max height: 200px with vertical scroll
+- When a province is selected, show the full name below the grid in DM Sans
+  12px sage: e.g. “Ontario” — updates as selection changes
+
+**Confirm button**
+Disabled state (before city + province filled): background `#e8e4de`, sage text
+Active state (both filled): terracotta `#c4622d` background, white text
+Label: “Build my climate profile →” DM Sans 500 16px
+52px tall, 14px border-radius, full width
+
+**Loading state**
+Replace entire form with:
+
+- Animated growing plant SVG (stem grows upward, leaves unfurl) centred
+- Playfair Display 500 18px forest: “Building your climate profile”
+- DM Sans 13px sage below: “Finding your growing conditions in [City], [Province]…”
+  Use the actual city and province the user entered in this copy
+
+**Success state**
+Show a result card — cream background `#f5f0e8`, 1.5px forest border,
+16px border-radius, 20px padding, centred:
+
+- Playfair Display 500 22px forest: “[City], [Province]”
+  Use coords.displayName from the Geocodio response — not what the user typed,
+  but what Geocodio confirmed. If different, user can see the correction.
+- DM Sans 13px sage below: “Zone [zone_display] · [growing_season_days] growing days”
+- DM Sans 12px sage italic below that: the 2-sentence climate_description
+- Small sage text at bottom: “Based on: [formattedAddress]”
+  This lets the user verify the right location was resolved before confirming
+- Terracotta button full width: “That’s my garden →” DM Sans 500 16px
+
+**Error state**
+DM Sans 14px terracotta, shown below the confirm button:
+“We couldn’t find [City], [Province] — check the spelling and try again.”
+Do not clear the fields. Let the user edit and resubmit.
+
+-----
+
+### Settings screen — location card update
+
+Replace the “POSTAL CODE” row with a “YOUR LOCATION” display:
+
+Section label: “YOUR GARDEN” (unchanged)
+
+Location card (white bg, 1px border `#e8e4de`, 16px border-radius):
+
+Top row inside card:
+
+- “YOUR LOCATION” label: DM Sans 11px sage uppercase
+- Location value: DM Sans 400 14px forest e.g. “Paris, Ontario, Canada”
+- “Edit →” right-aligned: DM Sans 12px terracotta, tappable
+
+Divider line inside card.
+
+Second section inside card:
+
+- Zone badge (dark forest pill) + “[N] growing days” in DM Sans 13px sage
+- Two-column grid below:
+  Left column:
+  “LAST FROST (AVG)” — DM Sans 10px sage uppercase
+  Value: DM Sans 500 16px forest e.g. “May 3”
+  Right column:
+  “SAFE TO PLANT” — DM Sans 10px sage uppercase
+  Value: DM Sans 500 16px forest e.g. “May 17”
+- Below grid, full width:
+  “FIRST FALL FROST” — DM Sans 10px sage uppercase
+  Value: DM Sans 500 16px forest e.g. “Oct 8”
+- Climate description paragraph: DM Sans 400 13px sage italic, margin-top 12px
+- Attribution line at bottom: DM Sans 11px sage
+  “Frost dates from ERA5 climate data (1991–2020)” if climate_data_verified is true
+  “⚠ Frost dates are estimates — verify locally” in amber if climate_data_verified is false
+
+Tapping “Edit →” opens a bottom sheet that slides up from the bottom of the screen.
+Bottom sheet contains the same three-field layout (country toggle, city input,
+province grid) with a “Save location” terracotta button at the bottom.
+On save: show loading state “Updating your garden for [New City]…” then
+regenerate climate profile and all plant schedules for the new location.
+
+-----
+
+## Step 7 — Update the climate pill on the home screen
+
+Current: `Zone 6a  ·  Frost Oct 12  ·  169 growing days`
+New:     `Zone 6a  ·  Paris, ON  ·  169 growing days`
+
+Use profile.displayName for the city display (e.g. “Paris, ON”).
+The frost date is no longer shown in the home screen pill — it lives in
+Settings and plant profile warnings where it’s actionable.
+
+-----
+
+## Step 8 — Handle frost-free locations
+
+Some locations (coastal BC, southern California, Florida) rarely or never frost.
+Update frostDates.js to handle this gracefully:
+
+```javascript
+// After calculating springFrosts array:
+if (springFrosts.length < 5) {
+  // Fewer than 5 frost years in 30 years = effectively frost-free
+  return {
+    last_frost_avg: null,
+    last_frost_safe: null,
+    first_frost_avg: null,
+    growing_season_days: 365,
+    frost_free: true,
+    years_analyzed: Object.keys(yearlyData).length,
+    data_source: 'ERA5-Land reanalysis 1991-2020',
+    probability_note: 'This location rarely or never experiences frost.'
+  };
+}
+```
+
+In the UI when frost_free is true:
+
+- Climate pill on home: `Zone [X]  ·  [City], [Province]  ·  365 growing days`
+- Settings frost section: show “Frost-free growing zone 🌴” instead of dates
+- Plant profile: suppress frost alerts for all plants
+
+-----
+
+## Step 9 — Test these exact locations after implementing
+
+Log the full Geocodio response AND the resolved coordinates to the server
+console for each test. Verify the climate description mentions the correct
+city by name.
+
+|City       |Province|Country      |Expected zone|Expected last frost|
+|-----------|--------|-------------|-------------|-------------------|
+|Paris      |ON      |Canada       |6a           |~May 1–5           |
+|New Hamburg|ON      |Canada       |6a           |~May 1–5           |
+|Vancouver  |BC      |Canada       |8a/8b        |~Mar 15            |
+|Calgary    |AB      |Canada       |3b/4a        |~May 20            |
+|Toronto    |ON      |Canada       |6b           |~Apr 20            |
+|Ottawa     |ON      |Canada       |5b           |~May 10            |
+|Victoria   |BC      |Canada       |9a           |~Feb 28            |
+|Winnipeg   |MB      |Canada       |3a           |~May 25            |
+|New York   |NY      |United States|7b           |~Apr 1             |
+|Miami      |FL      |United States|11a          |frost-free         |
+
+For each test verify:
+
+- [ ] Geocodio returns correct lat/lon — log to console
+- [ ] coords.city and coords.province match the input or a valid correction
+- [ ] Climate description mentions the correct city by name
+- [ ] Frost dates are plausible for the region
+- [ ] No cross-border confusion — Ontario results do not resolve to US locations
+- [ ] Success state in UI shows the correct formattedAddress for user to verify
+- [ ] Miami returns frost_free: true and shows 365 growing days
+- [ ] The process.env.geocodia_api key is being read correctly — if it throws
+  “geocodia_api secret not found” the Replit Secret is not being loaded,
+  check the Secrets panel and restart the server
+
+-----
+
+## What stays the same — do not change these
+
+- Open-Meteo frost date calculation in frostDates.js — unchanged
+- All Claude schedule generation — unchanged
+- All task generation logic — unchanged
+- All plant profile screens — unchanged
+- All home screen task cards — unchanged
+- Bottom navigation — unchanged
+- The climate pill updates only to show city name instead of frost date

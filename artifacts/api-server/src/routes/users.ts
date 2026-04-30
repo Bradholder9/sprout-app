@@ -20,11 +20,11 @@ router.get("/users/me", requireAuth, async (req, res) => {
 
 router.patch("/users/me", requireAuth, async (req, res) => {
   const user = req.dbUser!;
-  const { firstName, postalCode, notificationTime } = req.body;
+  const { firstName, notificationTime } = req.body;
 
   const [updated] = await db
     .update(usersTable)
-    .set({ firstName, postalCode, notificationTime })
+    .set({ firstName, notificationTime })
     .where(eq(usersTable.id, user.id))
     .returning();
 
@@ -49,20 +49,39 @@ router.post("/users/me/toggle-premium", requireAuth, async (req, res) => {
 
 router.post("/users/me/climate", requireAuth, async (req, res) => {
   const user = req.dbUser!;
-  const { postalCode } = req.body;
+  const { city, provinceOrState, country } = req.body as {
+    city?: string;
+    provinceOrState?: string;
+    country?: string;
+  };
 
-  if (!postalCode) {
-    res.status(400).json({ error: "postalCode is required" });
+  if (!city || city.trim().length < 2) {
+    res.status(400).json({ error: "Please enter your city name." });
+    return;
+  }
+  if (!provinceOrState) {
+    res.status(400).json({ error: "Please select your province or state." });
+    return;
+  }
+  if (!country || !["Canada", "United States"].includes(country)) {
+    res.status(400).json({ error: "Please select Canada or United States." });
     return;
   }
 
   try {
-    const profile = await generateClimateProfile(postalCode);
+    const profile = await generateClimateProfile(
+      city.trim(),
+      provinceOrState.trim(),
+      country,
+    );
 
     await db
       .update(usersTable)
       .set({
-        postalCode,
+        city: profile.city,
+        provinceState: profile.province,
+        country: profile.country,
+        locationDisplay: profile.displayName,
         climateProfile: JSON.stringify(profile),
       })
       .where(eq(usersTable.id, user.id));
@@ -71,8 +90,25 @@ router.post("/users/me/climate", requireAuth, async (req, res) => {
 
     res.json(profile);
   } catch (err: unknown) {
+    const msg = err instanceof Error ? err.message : "";
     req.log.error({ err }, "Failed to generate climate profile");
-    res.status(400).json({ error: "We didn't recognise that postal code — double-check it and try again." });
+
+    if (msg === "LOCATION_NOT_FOUND") {
+      res.status(422).json({
+        error: `We couldn't find ${city}, ${provinceOrState} — check the spelling and try again.`,
+      });
+      return;
+    }
+    if (msg === "GEOCODING_FAILED") {
+      res.status(503).json({
+        error: "We couldn't look up that location right now — please try again.",
+      });
+      return;
+    }
+
+    res.status(500).json({
+      error: "Something went wrong building your climate profile — please try again.",
+    });
   }
 });
 

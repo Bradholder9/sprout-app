@@ -17,13 +17,6 @@ import BottomNav from "@/components/BottomNav";
 import { Droplets, Sprout, Scissors, Calendar, Snowflake, Check } from "lucide-react";
 import { useUser } from "@clerk/react";
 
-function formatFrostDate(mmdd: string): string {
-  if (!mmdd) return "";
-  const [mm, dd] = mmdd.split("-").map(Number);
-  const months = ["Jan","Feb","Mar","Apr","May","Jun","Jul","Aug","Sep","Oct","Nov","Dec"];
-  return `${months[mm - 1]} ${dd}`;
-}
-
 function taskIcon(taskType: string) {
   const base = "w-9 h-9 rounded-[10px] flex items-center justify-center shrink-0";
   switch (taskType) {
@@ -205,10 +198,12 @@ export default function Home() {
           <div className="mt-3 inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-forest">
             <span className="font-sans text-[11px] text-cream">
               {(() => {
-                const cp = me.climateProfile as { zone?: string; lastFrostSafe?: string; lastFrost?: string; growingSeasonDays?: number };
-                const frostDate = cp.lastFrostSafe ?? cp.lastFrost ?? "";
-                const label = frostDate ? formatFrostDate(frostDate) : null;
-                return `${cp.zone ?? ""}${label ? ` · Safe to plant after ${label}` : ""} · ${cp.growingSeasonDays ?? 0} growing days`;
+                const cp = me.climateProfile as { zone?: string; displayName?: string; growingSeasonDays?: number; frostFree?: boolean };
+                const parts: string[] = [];
+                if (cp.zone) parts.push(`Zone ${cp.zone}`);
+                if (cp.displayName) parts.push(cp.displayName);
+                parts.push(`${cp.frostFree ? 365 : (cp.growingSeasonDays ?? 0)} growing days`);
+                return parts.join(" · ");
               })()}
             </span>
           </div>

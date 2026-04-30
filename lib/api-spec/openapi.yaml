@@ -450,6 +450,18 @@ components:
         postalCode:
           type: string
           nullable: true
+        city:
+          type: string
+          nullable: true
+        provinceState:
+          type: string
+          nullable: true
+        country:
+          type: string
+          nullable: true
+        locationDisplay:
+          type: string
+          nullable: true
         climateProfile:
           $ref: "#/components/schemas/ClimateProfile"
           nullable: true
@@ -472,8 +484,6 @@ components:
       properties:
         firstName:
           type: string
-        postalCode:
-          type: string
         notificationTime:
           type: string
 
@@ -482,14 +492,26 @@ components:
       properties:
         zone:
           type: string
+        zoneCanada:
+          type: string
+          nullable: true
+        zoneUsda:
+          type: string
         koppen:
+          type: string
+        climateType:
           type: string
         climateDescription:
           type: string
         firstFrost:
           type: string
+          nullable: true
         lastFrost:
           type: string
+          nullable: true
+        lastFrostSafe:
+          type: string
+          nullable: true
         summerHighAvgC:
           type: number
         winterLowAvgC:
@@ -498,12 +520,38 @@ components:
           type: number
         growingSeasonDays:
           type: integer
+        climateDataVerified:
+          type: boolean
+        dataSource:
+          type: string
+        frostFree:
+          type: boolean
+        city:
+          type: string
+          nullable: true
+        province:
+          type: string
+          nullable: true
+        country:
+          type: string
+          nullable: true
+        displayName:
+          type: string
+          nullable: true
+        formattedAddress:
+          type: string
+          nullable: true
+        lat:
+          type: number
+          nullable: true
+        lon:
+          type: number
+          nullable: true
       required:
         - zone
+        - zoneUsda
         - koppen
         - climateDescription
-        - firstFrost
-        - lastFrost
         - summerHighAvgC
         - winterLowAvgC
         - annualRainfallMm
@@ -512,10 +560,16 @@ components:
     GenerateClimateBody:
       type: object
       properties:
-        postalCode:
+        city:
+          type: string
+        provinceOrState:
+          type: string
+        country:
           type: string
       required:
-        - postalCode
+        - city
+        - provinceOrState
+        - country
 
     Plant:
       type: object

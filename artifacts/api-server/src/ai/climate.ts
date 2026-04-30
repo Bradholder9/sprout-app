@@ -1,5 +1,5 @@
 import { anthropic } from "@workspace/integrations-anthropic-ai";
-import { postalCodeToCoords } from "../utils/geocode";
+import { cityToCoords } from "../utils/geocode";
 import { getVerifiedFrostDates } from "../utils/frostDates";
 import { getCached, setCached } from "../utils/climateCache";
 
@@ -10,10 +10,10 @@ export interface ClimateProfile {
   koppen: string;
   climateType?: string;
   climateDescription: string;
-  // Frost dates — MM-DD format (backward compat field names)
-  firstFrost: string;
-  lastFrost: string;
-  lastFrostSafe?: string;
+  // Frost dates — MM-DD format (null for frost-free locations)
+  firstFrost: string | null;
+  lastFrost: string | null;
+  lastFrostSafe?: string | null;
   // Other data
   summerHighAvgC: number;
   winterLowAvgC: number;
@@ -22,27 +22,33 @@ export interface ClimateProfile {
   // Provenance
   climateDataVerified?: boolean;
   dataSource?: string;
+  frostFree?: boolean;
   // Location
   lat?: number;
   lon?: number;
   city?: string;
-  region?: string;
+  province?: string;
+  country?: string;
+  displayName?: string;
+  formattedAddress?: string;
 }
 
 export async function generateClimateProfile(
-  postalCode: string,
+  city: string,
+  provinceOrState: string,
+  country: string,
 ): Promise<ClimateProfile> {
   // Cache check — climate normals don't change
-  const cached = getCached(postalCode);
+  const cached = getCached(city, provinceOrState, country);
   if (cached) return cached as ClimateProfile;
 
-  // ── Step 1: Geocode ──────────────────────────────────────────────────────
-  let coords: Awaited<ReturnType<typeof postalCodeToCoords>>;
+  // ── Step 1: Geocode via Geocodio ──────────────────────────────────────────
+  let coords: Awaited<ReturnType<typeof cityToCoords>>;
   try {
-    coords = await postalCodeToCoords(postalCode);
+    coords = await cityToCoords(city, provinceOrState, country);
   } catch (err) {
     const msg = err instanceof Error ? err.message : "";
-    if (msg === "POSTAL_CODE_NOT_FOUND") throw new Error("POSTAL_CODE_NOT_FOUND");
+    if (msg === "LOCATION_NOT_FOUND") throw new Error("LOCATION_NOT_FOUND");
     throw new Error("GEOCODING_FAILED");
   }
 
@@ -51,18 +57,21 @@ export async function generateClimateProfile(
   try {
     frostData = await getVerifiedFrostDates(coords.lat, coords.lon);
   } catch {
-    // Fall through — Claude will estimate instead
     frostData = null;
   }
 
   // ── Step 3: Claude for zone + narrative only ─────────────────────────────
+  const isFrostFree = frostData?.frostFree === true;
   const frostContext = frostData
-    ? `Verified frost dates from 30-year ERA5 reanalysis (1991–2020):
+    ? isFrostFree
+      ? `This location is effectively frost-free. ERA5 data shows fewer than 5 frost
+events across 30 years. Set frost dates to null and growing_season_days to 365.`
+      : `Verified frost dates from 30-year ERA5 reanalysis (1991–2020):
 - Average last spring frost: ${frostData.lastFrostAvg} (50% probability)
 - Safe planting date (80% confidence, only 20% frost chance): ${frostData.lastFrostSafe}
 - Average first fall frost: ${frostData.firstFrostAvg}
 - Growing season: ~${frostData.growingSeasonDays} days
-Use EXACTLY these dates in your response. Do not adjust or replace them.`
+Use EXACTLY these dates. Do not adjust or replace them.`
     : `Frost date API unavailable. Provide your best estimate from training data.`;
 
   const message = await anthropic.messages.create({
@@ -73,28 +82,28 @@ Use EXACTLY these dates in your response. Do not adjust or replace them.`
         role: "user",
         content: `Generate a climate profile for this location:
 
-Location: ${coords.city ?? ""}, ${coords.region ?? ""}, ${coords.country ?? ""}
+Location: ${coords.city}, ${coords.province}, ${coords.country}
 Coordinates: ${coords.lat.toFixed(4)}, ${coords.lon.toFixed(4)}
-Postal/ZIP: ${postalCode}
 
 ${frostContext}
 
 Return this exact JSON:
 {
-  "zone": "zone to display to users — use Canadian NRC zone for Canadian locations, USDA zone for US",
+  "zone": "zone to display to users — Canadian NRC zone for Canadian locations, USDA zone for US",
   "zoneCanada": "Canadian NRC hardiness zone e.g. 6a, or null for US locations",
   "zoneUsda": "USDA hardiness zone e.g. 6a",
   "koppen": "Köppen code e.g. Dfb",
   "climateType": "plain English e.g. Humid Continental",
-  "climateDescription": "2–3 sentences mentioning the city/region by name, what the climate means for a gardener",
-  "firstFrost": "${frostData ? frostData.firstFrostAvg : "MM-DD your estimate"}",
-  "lastFrost": "${frostData ? frostData.lastFrostAvg : "MM-DD your estimate"}",
-  "lastFrostSafe": "${frostData ? frostData.lastFrostSafe : "MM-DD approx 2 weeks after lastFrost"}",
+  "climateDescription": "2–3 sentences mentioning ${coords.city} by name, what the climate means for a gardener in ${coords.city}",
+  "firstFrost": ${frostData && !isFrostFree ? `"${frostData.firstFrostAvg}"` : isFrostFree ? "null" : '"MM-DD your estimate"'},
+  "lastFrost": ${frostData && !isFrostFree ? `"${frostData.lastFrostAvg}"` : isFrostFree ? "null" : '"MM-DD your estimate"'},
+  "lastFrostSafe": ${frostData && !isFrostFree ? `"${frostData.lastFrostSafe}"` : isFrostFree ? "null" : '"MM-DD approx 2 weeks after lastFrost"'},
   "summerHighAvgC": number,
   "winterLowAvgC": number,
   "annualRainfallMm": number,
   "growingSeasonDays": ${frostData ? String(frostData.growingSeasonDays) : "number"},
-  "climateDataVerified": ${frostData ? "true" : "false"}
+  "climateDataVerified": ${frostData ? "true" : "false"},
+  "frostFree": ${isFrostFree ? "true" : "false"}
 }`,
       },
     ],
@@ -117,6 +126,7 @@ Return this exact JSON:
     profile.lastFrost = frostData.lastFrostAvg;
     profile.lastFrostSafe = frostData.lastFrostSafe;
     profile.growingSeasonDays = frostData.growingSeasonDays;
+    profile.frostFree = frostData.frostFree;
     profile.climateDataVerified = true;
     profile.dataSource = frostData.dataSource;
   } else {
@@ -124,16 +134,18 @@ Return this exact JSON:
     profile.dataSource = "Claude estimate — climate API unavailable";
   }
 
-  // Ensure zone display falls back cleanly
   if (!profile.zone) {
     profile.zone = profile.zoneCanada ?? profile.zoneUsda ?? "";
   }
 
   profile.lat = coords.lat;
   profile.lon = coords.lon;
-  profile.city = coords.city ?? undefined;
-  profile.region = coords.region ?? undefined;
+  profile.city = coords.city;
+  profile.province = coords.province;
+  profile.country = coords.country;
+  profile.displayName = coords.displayName;
+  profile.formattedAddress = coords.formattedAddress;
 
-  setCached(postalCode, profile);
+  setCached(city, provinceOrState, country, profile);
   return profile;
 }
