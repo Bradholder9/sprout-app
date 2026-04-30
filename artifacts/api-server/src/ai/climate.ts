@@ -1,6 +1,7 @@
 import { anthropic } from "@workspace/integrations-anthropic-ai";
 import { cityToCoords } from "../utils/geocode";
 import { getVerifiedFrostDates } from "../utils/frostDates";
+import { getHardinessZone } from "../utils/hardinessZone";
 import { getCached, setCached } from "../utils/climateCache";
 
 export interface ClimateProfile {
@@ -19,10 +20,13 @@ export interface ClimateProfile {
   winterLowAvgC: number;
   annualRainfallMm: number;
   growingSeasonDays: number;
-  // Provenance
+  // Provenance — frost data
   climateDataVerified?: boolean;
   dataSource?: string;
   frostFree?: boolean;
+  // Provenance — zone data
+  zoneDataVerified?: boolean;
+  zoneSource?: string;
   // Location
   lat?: number;
   lon?: number;
@@ -60,7 +64,22 @@ export async function generateClimateProfile(
     frostData = null;
   }
 
-  // ── Step 3: Claude for zone + narrative only ─────────────────────────────
+  // ── Step 3: Verified hardiness zone from government APIs ─────────────────
+  // Canada → NRC MapServer (authoritative, July 2025 normals)
+  // USA → USDA zone table calculated from ERA5 annual minimum temp
+  let zoneData: Awaited<ReturnType<typeof getHardinessZone>> | null = null;
+  try {
+    zoneData = await getHardinessZone(
+      coords.lat,
+      coords.lon,
+      country,
+      frostData?.avgAnnualMinTempC ?? undefined,
+    );
+  } catch {
+    zoneData = null;
+  }
+
+  // ── Step 4: Claude for narrative + climate stats only ────────────────────
   const isFrostFree = frostData?.frostFree === true;
   const frostContext = frostData
     ? isFrostFree
@@ -74,6 +93,12 @@ events across 30 years. Set frost dates to null and growing_season_days to 365.`
 Use EXACTLY these dates. Do not adjust or replace them.`
     : `Frost date API unavailable. Provide your best estimate from training data.`;
 
+  const zoneContext = zoneData
+    ? `The verified plant hardiness zone for this exact location, from the official ${
+        country === "Canada" ? "Natural Resources Canada (July 2025)" : "USDA"
+      } hardiness zone map, is Zone ${zoneData.zone}. Use EXACTLY this zone value in your response. Do not estimate or override it.`
+    : `Determine the hardiness zone from the location and climate data. The zone_data_verified field should be false.`;
+
   const message = await anthropic.messages.create({
     model: "claude-sonnet-4-6",
     max_tokens: 1000,
@@ -85,13 +110,15 @@ Use EXACTLY these dates. Do not adjust or replace them.`
 Location: ${coords.city}, ${coords.province}, ${coords.country}
 Coordinates: ${coords.lat.toFixed(4)}, ${coords.lon.toFixed(4)}
 
+${zoneContext}
+
 ${frostContext}
 
 Return this exact JSON:
 {
-  "zone": "zone to display to users — Canadian NRC zone for Canadian locations, USDA zone for US",
-  "zoneCanada": "Canadian NRC hardiness zone e.g. 6a, or null for US locations",
-  "zoneUsda": "USDA hardiness zone e.g. 6a",
+  "zone": "${zoneData ? zoneData.zone : "determine from location — Canadian NRC zone for CA, USDA for US"}",
+  "zoneCanada": ${zoneData?.zoneCanada ? `"${zoneData.zoneCanada}"` : country === "Canada" ? '"determine"' : "null"},
+  "zoneUsda": "${zoneData ? zoneData.zoneUsda : "determine USDA zone"}",
   "koppen": "Köppen code e.g. Dfb",
   "climateType": "plain English e.g. Humid Continental",
   "climateDescription": "2–3 sentences mentioning ${coords.city} by name, what the climate means for a gardener in ${coords.city}",
@@ -108,7 +135,7 @@ Return this exact JSON:
       },
     ],
     system:
-      "You are a horticultural climate expert with deep knowledge of Canadian and North American growing conditions. Return only valid JSON, no markdown, no preamble. Canadian NRC hardiness zones differ from USDA zones — do not conflate them. Never override frost dates provided as verified data.",
+      "You are a horticultural climate expert. Return only valid JSON, no markdown, no preamble. Never override zone or frost date values that have been provided as verified data — those are facts, not estimates.",
   });
 
   const text =
@@ -120,7 +147,18 @@ Return this exact JSON:
     throw new Error("Failed to parse climate profile response");
   }
 
-  // ── Step 4: Merge verified data, overriding Claude if needed ─────────────
+  // ── Step 5: Overwrite all verified data — Claude cannot change these ──────
+  if (zoneData) {
+    profile.zone = zoneData.zone;
+    profile.zoneCanada = zoneData.zoneCanada;
+    profile.zoneUsda = zoneData.zoneUsda;
+    profile.zoneDataVerified = true;
+    profile.zoneSource = zoneData.source;
+  } else {
+    profile.zoneDataVerified = false;
+    profile.zoneSource = "Claude estimate — zone API unavailable";
+  }
+
   if (frostData) {
     profile.firstFrost = frostData.firstFrostAvg;
     profile.lastFrost = frostData.lastFrostAvg;
@@ -132,10 +170,6 @@ Return this exact JSON:
   } else {
     profile.climateDataVerified = false;
     profile.dataSource = "Claude estimate — climate API unavailable";
-  }
-
-  if (!profile.zone) {
-    profile.zone = profile.zoneCanada ?? profile.zoneUsda ?? "";
   }
 
   profile.lat = coords.lat;

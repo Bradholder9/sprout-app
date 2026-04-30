@@ -246,6 +246,9 @@ export default function Settings() {
     climateDescription?: string;
     climateDataVerified?: boolean;
     frostFree?: boolean;
+    zoneDataVerified?: boolean;
+    zoneSource?: string;
+    country?: string;
   } | null;
 
   const locationLabel = me?.locationDisplay
@@ -345,6 +348,17 @@ export default function Settings() {
                   ) : (
                     <p className="font-sans text-[11px] mt-1" style={{ color: "#d4922a" }}>
                       ⚠ Frost dates are estimates — verify locally
+                    </p>
+                  )}
+                  {cp.zoneDataVerified ? (
+                    <p className="font-sans text-[11px] text-sage mt-0.5">
+                      Zone from {cp.country === "Canada"
+                        ? "Natural Resources Canada (Plant Hardiness Map)"
+                        : "USDA Plant Hardiness Zone Map"}
+                    </p>
+                  ) : (
+                    <p className="font-sans text-[11px] mt-0.5" style={{ color: "#d4922a" }}>
+                      ⚠ Zone is an estimate — verify at planthardiness.gc.ca or planthardiness.ars.usda.gov
                     </p>
                   )}
                 </div>

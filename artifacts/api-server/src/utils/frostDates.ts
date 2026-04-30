@@ -9,6 +9,8 @@ export interface FrostDates {
   dataSource: string;
   frostFree: boolean;
   probabilityNote?: string;
+  /** Average of each year's lowest daily min temp — used to calculate USDA hardiness zone */
+  avgAnnualMinTempC: number | null;
 }
 
 export async function getVerifiedFrostDates(
@@ -72,6 +74,7 @@ function calculateFrostDates(
     {
       lastSpringFrost: { dayOfYear: number } | null;
       firstFallFrost: { dayOfYear: number } | null;
+      annualMin: number;
     }
   > = {};
 
@@ -83,7 +86,10 @@ function calculateFrostDates(
     const temp = minTemps[i];
 
     if (temp === null) continue;
-    if (!byYear[year]) byYear[year] = { lastSpringFrost: null, firstFallFrost: null };
+    if (!byYear[year]) byYear[year] = { lastSpringFrost: null, firstFallFrost: null, annualMin: Infinity };
+
+    // Track annual minimum for USDA zone calculation
+    if (temp < byYear[year].annualMin) byYear[year].annualMin = temp;
 
     if (month >= 1 && month <= 6 && temp <= 0) {
       if (!byYear[year].lastSpringFrost || doy > byYear[year].lastSpringFrost!.dayOfYear) {
@@ -98,13 +104,21 @@ function calculateFrostDates(
     }
   }
 
-  const springDays = Object.values(byYear)
+  const yearData = Object.values(byYear);
+  const springDays = yearData
     .filter((y) => y.lastSpringFrost !== null)
     .map((y) => y.lastSpringFrost!.dayOfYear);
-
-  const fallDays = Object.values(byYear)
+  const fallDays = yearData
     .filter((y) => y.firstFallFrost !== null)
     .map((y) => y.firstFallFrost!.dayOfYear);
+
+  // Average annual minimum temperature (for USDA zone calculation)
+  const annualMins = yearData
+    .map((y) => y.annualMin)
+    .filter((v) => v !== Infinity && isFinite(v));
+  const avgAnnualMinTempC = annualMins.length > 0
+    ? Math.round((average(annualMins)) * 10) / 10
+    : null;
 
   // Fewer than 5 frost years in 30 years = effectively frost-free
   if (springDays.length < 5) {
@@ -114,9 +128,10 @@ function calculateFrostDates(
       firstFrostAvg: null,
       growingSeasonDays: 365,
       frostFree: true,
-      yearsAnalyzed: Object.keys(byYear).length,
+      yearsAnalyzed: yearData.length,
       dataSource: "ERA5-Land reanalysis 1991–2020 via Open-Meteo",
       probabilityNote: "This location rarely or never experiences frost.",
+      avgAnnualMinTempC,
     };
   }
 
@@ -130,7 +145,8 @@ function calculateFrostDates(
     firstFrostAvg: dayOfYearToMonthDay(avgFall),
     growingSeasonDays: avgFall - avgSpring,
     frostFree: false,
-    yearsAnalyzed: Object.keys(byYear).length,
+    yearsAnalyzed: yearData.length,
     dataSource: "ERA5-Land reanalysis 1991–2020 via Open-Meteo",
+    avgAnnualMinTempC,
   };
 }

@@ -26,6 +26,8 @@ export interface ClimateProfile {
   climateDataVerified?: boolean;
   dataSource?: string;
   frostFree?: boolean;
+  zoneDataVerified?: boolean;
+  zoneSource?: string;
   city?: string | null;
   province?: string | null;
   country?: string | null;

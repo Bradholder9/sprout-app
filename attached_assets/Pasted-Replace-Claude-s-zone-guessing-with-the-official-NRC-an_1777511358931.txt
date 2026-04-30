@@ -1,0 +1,280 @@
+Replace Claude's zone guessing with the official NRC and USDA REST APIs
+Claude cannot reliably determine Canadian hardiness zones. The official NRC
+map was updated in July 2025 — Claude's training predates this and it reasons
+from stale data. Paris, Ontario appearing as 6b instead of 6a is a direct
+consequence of this. The fix is a single API call to the Canadian government's
+own REST service using the coordinates already obtained from Geocodio.
+No API key required. Completely free. Authoritative for every Canadian location.
+
+Create /server/utils/hardinessZone.js (new file)
+javascript/**
+ * Get verified plant hardiness zone from official government APIs.
+ *
+ * Canada: Natural Resources Canada ESRI REST MapServer
+ * Source: https://maps-cartes.services.geo.ca (Government of Canada)
+ * Updated: July 2025 using 1991-2020 climate normals
+ * No API key required.
+ *
+ * USA: USDA ArcGIS REST MapServer
+ * No API key required.
+ */
+
+const NRC_API = 'https://maps-cartes.services.geo.ca/server_serveur/rest/services/NRCan/PlantHardiness_en/MapServer/0/query';
+const USDA_API = 'https://services.arcgis.com/jIL9msH9OI208GCb/arcgis/rest/services/PHZM_2023/FeatureServer/0/query';
+
+async function getHardinessZone(lat, lon, country) {
+  if (country === 'Canada') {
+    return getCanadianZone(lat, lon);
+  } else {
+    return getUSDAZone(lat, lon);
+  }
+}
+
+async function getCanadianZone(lat, lon) {
+  // NRC REST API — query by geographic point
+  // Returns the official Canadian hardiness zone for exact coordinates
+  const params = new URLSearchParams({
+    geometry: `${lon},${lat}`,
+    geometryType: 'esriGeometryPoint',
+    inSR: '4326',           // WGS84 coordinate system
+    spatialRel: 'esriSpatialRelIntersects',
+    outFields: 'ZONE',      // The hardiness zone field
+    returnGeometry: 'false',
+    f: 'json'
+  });
+
+  const url = `${NRC_API}?${params.toString()}`;
+
+  const response = await fetch(url, {
+    headers: { 'User-Agent': 'Sprout-PlantCareApp/1.0' }
+  });
+
+  if (!response.ok) {
+    throw new Error(`NRC API failed: ${response.status}`);
+  }
+
+  const data = await response.json();
+
+  if (!data.features || data.features.length === 0) {
+    // Location not covered by Canadian map (e.g. far north or ocean)
+    throw new Error('ZONE_NOT_FOUND');
+  }
+
+  const zoneValue = data.features[0].attributes.ZONE;
+
+  // NRC returns zone as a number e.g. 60 = zone 6, 65 = zone 6a, 70 = zone 7
+  // Parse into human-readable format
+  const zoneDisplay = parseCanadianZone(zoneValue);
+
+  return {
+    zone: zoneDisplay,          // e.g. "6a"
+    zone_raw: zoneValue,        // e.g. 65
+    source: 'Natural Resources Canada — 1991-2020 climate normals',
+    source_url: 'https://planthardiness.gc.ca',
+    verified: true
+  };
+}
+
+async function getUSDAZone(lat, lon) {
+  // USDA 2023 Plant Hardiness Zone Map ArcGIS REST API
+  const params = new URLSearchParams({
+    geometry: `${lon},${lat}`,
+    geometryType: 'esriGeometryPoint',
+    inSR: '4326',
+    spatialRel: 'esriSpatialRelIntersects',
+    outFields: 'zonename,trange',
+    returnGeometry: 'false',
+    f: 'json'
+  });
+
+  const url = `${USDA_API}?${params.toString()}`;
+
+  const response = await fetch(url, {
+    headers: { 'User-Agent': 'Sprout-PlantCareApp/1.0' }
+  });
+
+  if (!response.ok) {
+    throw new Error(`USDA API failed: ${response.status}`);
+  }
+
+  const data = await response.json();
+
+  if (!data.features || data.features.length === 0) {
+    throw new Error('ZONE_NOT_FOUND');
+  }
+
+  const attrs = data.features[0].attributes;
+
+  return {
+    zone: attrs.zonename,       // e.g. "6b"
+    zone_raw: attrs.trange,     // e.g. "-5 to 0"
+    source: 'USDA Plant Hardiness Zone Map 2023',
+    source_url: 'https://planthardiness.ars.usda.gov',
+    verified: true
+  };
+}
+
+function parseCanadianZone(rawValue) {
+  // NRC zone encoding — confirm exact encoding from API response
+  // Common pattern: zone stored as integer where:
+  // 60 or "6" = Zone 6 (no subzone)
+  // 65 or "6a" = Zone 6a
+  // 66 or "6b" = Zone 6b
+  // Handle both numeric and string formats defensively
+
+  if (typeof rawValue === 'string') {
+    // Already formatted — return as-is if it looks like a zone
+    if (/^\d[ab]?$/.test(rawValue.trim())) {
+      return rawValue.trim().toLowerCase();
+    }
+  }
+
+  if (typeof rawValue === 'number') {
+    const major = Math.floor(rawValue / 10);
+    const minor = rawValue % 10;
+    if (minor === 0) return `${major}`;
+    if (minor === 5) return `${major}a`;
+    if (minor === 6) return `${major}b`;
+    return `${major}`;
+  }
+
+  // Fallback — return whatever it is as a string
+  return String(rawValue).toLowerCase();
+}
+
+module.exports = { getHardinessZone };
+
+IMPORTANT — verify the NRC field name before deploying
+The NRC REST API field name for the zone may differ from 'ZONE'. Before
+deploying, make a test request to see what fields are available:
+GET https://maps-cartes.services.geo.ca/server_serveur/rest/services/NRCan/PlantHardiness_en/MapServer/0/query?geometry=-80.38,43.20&geometryType=esriGeometryPoint&inSR=4326&spatialRel=esriSpatialRelIntersects&outFields=*&returnGeometry=false&f=json
+Coordinates -80.38, 43.20 are Paris, Ontario. Log the full response to the
+console. Look at the features[0].attributes object and identify which field
+contains the hardiness zone value. Update the outFields parameter and
+parseCanadianZone function accordingly based on the actual field name and
+value format returned.
+
+Update /server/ai/climate.js to use verified zone
+Add the zone lookup after geocoding, before the Claude API call:
+javascriptconst { getHardinessZone } = require('../utils/hardinessZone');
+
+async function generateClimateProfile(city, provinceOrState, country) {
+
+  // Step 1: Geocode (unchanged)
+  const coords = await cityToCoords(city, provinceOrState, country);
+
+  // Step 2: Get verified frost dates (unchanged)
+  let frostData;
+  try {
+    frostData = await getVerifiedFrostDates(coords.lat, coords.lon);
+  } catch (err) {
+    console.warn('Frost date API unavailable:', err.message);
+    frostData = null;
+  }
+
+  // Step 3: Get verified hardiness zone (NEW)
+  let zoneData;
+  try {
+    zoneData = await getHardinessZone(coords.lat, coords.lon, country);
+    console.log(`Verified zone for ${city}, ${provinceOrState}: ${zoneData.zone}`);
+  } catch (err) {
+    console.warn('Zone API unavailable, falling back to Claude:', err.message);
+    zoneData = null;
+  }
+
+  // Step 4: Build context for Claude
+  // Pass verified zone as a fact Claude cannot override
+  const zoneContext = zoneData
+    ? `The verified plant hardiness zone for this exact location, from the
+       official ${country === 'Canada' ? 'Natural Resources Canada' : 'USDA'}
+       hardiness zone map, is Zone ${zoneData.zone}.
+       Use EXACTLY this zone in your response. Do not estimate or override it.`
+    : `Determine the hardiness zone from the location and climate data.
+       Set zone_data_verified to false.`;
+
+  // Step 5: Claude prompt — zone now passed as verified fact
+  const userPrompt = `Generate a climate profile for this location:
+
+Location: ${coords.city}, ${coords.province}, ${coords.country}
+Coordinates: ${coords.lat.toFixed(4)}, ${coords.lon.toFixed(4)}
+
+${zoneContext}
+
+${frostContext}  // existing frost context from previous implementation
+
+Return this exact JSON structure:
+{
+  "zone_display": "${zoneData ? zoneData.zone : 'determine from location'}",
+  "zone_data_verified": ${zoneData ? 'true' : 'false'},
+  "zone_source": "${zoneData ? zoneData.source : 'Claude estimate'}",
+  "koppen": "Köppen climate classification code",
+  "climate_type": "Plain English climate type",
+  "climate_description": "2-3 sentences for a gardener at this location. Mention the city by name.",
+  "last_frost_avg": "${frostData ? frostData.last_frost_avg : 'MM-DD'}",
+  "last_frost_safe": "${frostData ? frostData.last_frost_safe : 'MM-DD'}",
+  "first_frost_avg": "${frostData ? frostData.first_frost_avg : 'MM-DD'}",
+  "growing_season_days": ${frostData ? frostData.growing_season_days : 0},
+  "summer_high_avg_c": number,
+  "winter_low_avg_c": number,
+  "annual_rainfall_mm": number,
+  "climate_data_verified": ${frostData ? 'true' : 'false'},
+  "data_source": "ERA5-Land reanalysis 1991-2020 via Open-Meteo"
+}`;
+
+  // Step 6: Call Claude (unchanged)
+  const response = await client.messages.create({ ... });
+  const profile = JSON.parse(clean);
+
+  // Step 7: Overwrite zone and frost fields with verified data
+  // Claude cannot change these — they come from authoritative sources
+  if (zoneData) {
+    profile.zone_display = zoneData.zone;
+    profile.zone_data_verified = true;
+    profile.zone_source = zoneData.source;
+  }
+  if (frostData) {
+    profile.last_frost_avg = frostData.last_frost_avg;
+    profile.last_frost_safe = frostData.last_frost_safe;
+    profile.first_frost_avg = frostData.first_frost_avg;
+    profile.growing_season_days = frostData.growing_season_days;
+  }
+
+  return profile;
+}
+
+Update the Settings UI — show data source attribution
+When zone_data_verified is true, update the zone badge tooltip or small
+attribution line to show the source:
+Canadian users:
+"Zone data: Natural Resources Canada (1991–2020)"
+US users:
+"Zone data: USDA Plant Hardiness Zone Map (2023)"
+Both: DM Sans 11px sage, sits below the climate description paragraph in
+the Settings location card. Same style as the frost date attribution line.
+
+What Claude still handles — do not remove these
+Claude remains responsible for:
+
+koppen classification
+climate_type plain English label
+climate_description narrative paragraph
+summer_high_avg_c, winter_low_avg_c, annual_rainfall_mm
+All plant schedule narrative and care advice
+
+Claude is now responsible for zero numerical facts that can be verified
+from an external source. Every hard data point — coordinates, zone, frost
+dates — comes from a verified API. Claude provides context and narrative only.
+
+Test verification — run these after implementing
+For each location, log the raw NRC/USDA API response and verify:
+CityProvinceExpected zoneSourceParisON6aNRC APINew HamburgON6aNRC APITorontoON6bNRC APIVancouverBC8bNRC APICalgaryAB4aNRC APIVictoriaBC9aNRC APINew YorkNY7bUSDA APIChicagoIL6aUSDA API
+
+ Paris, ON returns zone 6a from NRC API (not 6b)
+ Raw API response is logged to console for inspection
+ zone_data_verified is true in the stored profile
+ Settings screen shows "Zone 6a" for Paris, ON
+ Zone attribution line shows "Natural Resources Canada (1991–2020)"
+ Claude's zone in the generated JSON is overwritten by verified value
+ US cities correctly query USDA API instead of NRC API
+ If either zone API is unavailable, falls back gracefully to Claude
+estimate with zone_data_verified: false and an amber warning in Settings

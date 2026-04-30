@@ -526,6 +526,10 @@ components:
           type: string
         frostFree:
           type: boolean
+        zoneDataVerified:
+          type: boolean
+        zoneSource:
+          type: string
         city:
           type: string
           nullable: true
