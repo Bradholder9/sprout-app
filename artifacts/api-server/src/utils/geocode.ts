@@ -17,8 +17,8 @@ export async function cityToCoords(
   provinceOrState: string,
   country: string,
 ): Promise<GeoResult> {
-  const apiKey = process.env.geocodia_api;
-  if (!apiKey) throw new Error("geocodia_api secret not found in environment");
+  const apiKey = process.env.Geocodio_api;
+  if (!apiKey) throw new Error("Geocodio_api secret not found in environment");
 
   const countryCode = country === "Canada" ? "CA" : "US";
   const query = `${city.trim()}, ${provinceOrState.trim()}, ${country}`;
