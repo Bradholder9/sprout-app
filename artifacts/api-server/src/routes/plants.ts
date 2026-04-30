@@ -3,7 +3,7 @@ import { db } from "@workspace/db";
 import { plantsTable, tasksTable } from "@workspace/db";
 import { eq, and, desc, asc, lte, isNull, or } from "drizzle-orm";
 import { requireAuth } from "../middlewares/requireAuth";
-import { generateSchedule } from "../ai/schedule";
+import { generateValidatedSchedule } from "../ai/scheduleWithQA";
 import { generateTasksForPlant } from "../lib/taskGeneration";
 
 const router = Router();
@@ -44,7 +44,6 @@ router.get("/plants", requireAuth, async (req, res) => {
       .filter((p) => !locationType || p.locationType === locationType)
       .map(async (plant) => {
         const nextTask = await getNextTask(plant.id, user.id);
-        const isOverdue = nextTask && nextTask.dueDate < today;
         const displayPhotoUrl = computeDisplayPhoto(plant);
         return { ...plant, displayPhotoUrl, nextTask };
       })
@@ -74,15 +73,21 @@ router.post("/plants", requireAuth, async (req, res) => {
   }
 
   const {
-    commonName, scientificName, nickname, plantType,
+    commonName, scientificName, cultivarName, nickname, plantType,
     locationType, sunRequirements, waterNeeds, careNotes,
     tagPhotoUrl, plantPhotoUrl,
+    // Extended extract fields
+    bloomTime, bloomColour, matureSpread, spacing, hardinessZoneOnTag,
+    fruitingSeason, daysToHarvest, specialFeatures, diseaseResistance,
+    fertilizerOnTag, soilNotes, plantingDepth, plantingInstructions,
+    growerNotes, allOtherText, unreadableFields, matureHeightCm,
   } = req.body;
 
   const [plant] = await db.insert(plantsTable).values({
     userId: user.id,
     commonName,
     scientificName,
+    cultivarName,
     nickname,
     plantType,
     locationType,
@@ -91,6 +96,23 @@ router.post("/plants", requireAuth, async (req, res) => {
     careNotes,
     tagPhotoUrl,
     plantPhotoUrl,
+    bloomTime,
+    bloomColour,
+    matureSpread,
+    spacing,
+    hardinessZoneOnTag,
+    fruitingSeason,
+    daysToHarvest,
+    specialFeatures,
+    diseaseResistance,
+    fertilizerOnTag,
+    soilNotes,
+    plantingDepth,
+    plantingInstructions,
+    growerNotes,
+    allOtherText,
+    unreadableFields: unreadableFields ? JSON.stringify(unreadableFields) : null,
+    matureHeightCm: matureHeightCm ? String(matureHeightCm) : null,
   }).returning();
 
   const displayPhotoUrl = computeDisplayPhoto(plant);
@@ -134,7 +156,7 @@ router.patch("/plants/:plantId", requireAuth, async (req, res) => {
   }
 
   const {
-    commonName, scientificName, nickname, plantType,
+    commonName, scientificName, cultivarName, nickname, plantType,
     locationType, sunRequirements, waterNeeds,
     tagPhotoUrl, plantPhotoUrl,
   } = req.body;
@@ -142,7 +164,7 @@ router.patch("/plants/:plantId", requireAuth, async (req, res) => {
   const [updated] = await db
     .update(plantsTable)
     .set({
-      commonName, scientificName, nickname, plantType,
+      commonName, scientificName, cultivarName, nickname, plantType,
       locationType, sunRequirements, waterNeeds,
       tagPhotoUrl, plantPhotoUrl,
       lastUpdated: new Date(),
@@ -193,15 +215,25 @@ router.post("/plants/:plantId/schedule", requireAuth, async (req, res) => {
     const plantData = {
       commonName: plant.commonName,
       scientificName: plant.scientificName,
+      cultivarName: plant.cultivarName,
       plantType: plant.plantType,
       sunRequirements: plant.sunRequirements,
       waterNeeds: plant.waterNeeds,
+      bloomTime: plant.bloomTime,
+      specialFeatures: plant.specialFeatures,
+      fertilizerOnTag: plant.fertilizerOnTag,
+      soilNotes: plant.soilNotes,
+      growerNotes: plant.growerNotes,
+      allOtherText: plant.allOtherText,
+      careNotes: plant.careNotes,
+      daysToHarvest: plant.daysToHarvest,
+      fruitingSeason: plant.fruitingSeason,
     };
 
-    const schedule = await generateSchedule(
+    const schedule = await generateValidatedSchedule(
       plantData,
-      plant.locationType ?? "outdoor",
-      climateProfile
+      climateProfile,
+      plant.locationType ?? "outdoor"
     );
 
     const [updated] = await db
@@ -215,7 +247,15 @@ router.post("/plants/:plantId/schedule", requireAuth, async (req, res) => {
     const nextTask = await getNextTask(updated.id, user.id);
     const displayPhotoUrl = computeDisplayPhoto(updated);
 
-    res.json({ ...updated, schedule, displayPhotoUrl, nextTask });
+    res.json({
+      ...updated,
+      schedule,
+      displayPhotoUrl,
+      nextTask,
+      data_confidence: schedule.data_confidence,
+      qa_passed: schedule._qa?.passed ?? true,
+      qa_degraded: schedule._qa?.degraded ?? false,
+    });
   } catch (err: unknown) {
     req.log.error({ err }, "Failed to generate schedule");
     res.status(500).json({ error: "We couldn't build your schedule right now — tap to retry." });

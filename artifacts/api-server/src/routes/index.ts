@@ -6,6 +6,8 @@ import tasksRouter from "./tasks";
 import aiRouter from "./ai";
 import uploadRouter from "./upload";
 import waitlistRouter from "./waitlist";
+import shoppingRouter from "./shopping";
+import gardenZonesRouter from "./gardenZones";
 
 const router: IRouter = Router();
 
@@ -16,5 +18,7 @@ router.use(tasksRouter);
 router.use(aiRouter);
 router.use(uploadRouter);
 router.use(waitlistRouter);
+router.use(shoppingRouter);
+router.use(gardenZonesRouter);
 
 export default router;

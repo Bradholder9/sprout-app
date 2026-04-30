@@ -19,21 +19,31 @@ import type {
 import type {
   ClimateProfile,
   CompleteTaskResult,
+  CreateGardenZoneBody,
   CreatePlantBody,
   DashboardSummary,
   ExtractTagBody,
   ExtractedPlantData,
+  GardenZone,
   GenerateClimateBody,
+  GetShoppingList200,
   HealthStatus,
   JoinWaitlist200,
   JoinWaitlistBody,
   ListPlantsParams,
   ListTasksParams,
+  PlacePlantInZone201,
+  PlacePlantInZoneBody,
   Plant,
   SnoozeTaskBody,
   Streak,
   Task,
+  ToggleShoppingItem200,
+  ToggleShoppingItemBody,
+  UpdateGardenZoneBody,
   UpdatePlantBody,
+  UpdatePlantPosition200,
+  UpdatePlantPositionBody,
   UpdateUserBody,
   UpgradeRequired,
   UploadPhotoBody,
@@ -1627,4 +1637,768 @@ export const useJoinWaitlist = <
   TContext
 > => {
   return useMutation(getJoinWaitlistMutationOptions(options));
+};
+
+/**
+ * @summary Get consolidated shopping list for all plants
+ */
+export const getGetShoppingListUrl = () => {
+  return `/api/shopping`;
+};
+
+export const getShoppingList = async (
+  options?: RequestInit,
+): Promise<GetShoppingList200> => {
+  return customFetch<GetShoppingList200>(getGetShoppingListUrl(), {
+    ...options,
+    method: "GET",
+  });
+};
+
+export const getGetShoppingListQueryKey = () => {
+  return [`/api/shopping`] as const;
+};
+
+export const getGetShoppingListQueryOptions = <
+  TData = Awaited<ReturnType<typeof getShoppingList>>,
+  TError = ErrorType<unknown>,
+>(options?: {
+  query?: UseQueryOptions<
+    Awaited<ReturnType<typeof getShoppingList>>,
+    TError,
+    TData
+  >;
+  request?: SecondParameter<typeof customFetch>;
+}) => {
+  const { query: queryOptions, request: requestOptions } = options ?? {};
+
+  const queryKey = queryOptions?.queryKey ?? getGetShoppingListQueryKey();
+
+  const queryFn: QueryFunction<Awaited<ReturnType<typeof getShoppingList>>> = ({
+    signal,
+  }) => getShoppingList({ signal, ...requestOptions });
+
+  return { queryKey, queryFn, ...queryOptions } as UseQueryOptions<
+    Awaited<ReturnType<typeof getShoppingList>>,
+    TError,
+    TData
+  > & { queryKey: QueryKey };
+};
+
+export type GetShoppingListQueryResult = NonNullable<
+  Awaited<ReturnType<typeof getShoppingList>>
+>;
+export type GetShoppingListQueryError = ErrorType<unknown>;
+
+/**
+ * @summary Get consolidated shopping list for all plants
+ */
+
+export function useGetShoppingList<
+  TData = Awaited<ReturnType<typeof getShoppingList>>,
+  TError = ErrorType<unknown>,
+>(options?: {
+  query?: UseQueryOptions<
+    Awaited<ReturnType<typeof getShoppingList>>,
+    TError,
+    TData
+  >;
+  request?: SecondParameter<typeof customFetch>;
+}): UseQueryResult<TData, TError> & { queryKey: QueryKey } {
+  const queryOptions = getGetShoppingListQueryOptions(options);
+
+  const query = useQuery(queryOptions) as UseQueryResult<TData, TError> & {
+    queryKey: QueryKey;
+  };
+
+  return { ...query, queryKey: queryOptions.queryKey };
+}
+
+/**
+ * @summary Check or uncheck a shopping list item
+ */
+export const getToggleShoppingItemUrl = () => {
+  return `/api/shopping/check`;
+};
+
+export const toggleShoppingItem = async (
+  toggleShoppingItemBody: ToggleShoppingItemBody,
+  options?: RequestInit,
+): Promise<ToggleShoppingItem200> => {
+  return customFetch<ToggleShoppingItem200>(getToggleShoppingItemUrl(), {
+    ...options,
+    method: "PATCH",
+    headers: { "Content-Type": "application/json", ...options?.headers },
+    body: JSON.stringify(toggleShoppingItemBody),
+  });
+};
+
+export const getToggleShoppingItemMutationOptions = <
+  TError = ErrorType<unknown>,
+  TContext = unknown,
+>(options?: {
+  mutation?: UseMutationOptions<
+    Awaited<ReturnType<typeof toggleShoppingItem>>,
+    TError,
+    { data: BodyType<ToggleShoppingItemBody> },
+    TContext
+  >;
+  request?: SecondParameter<typeof customFetch>;
+}): UseMutationOptions<
+  Awaited<ReturnType<typeof toggleShoppingItem>>,
+  TError,
+  { data: BodyType<ToggleShoppingItemBody> },
+  TContext
+> => {
+  const mutationKey = ["toggleShoppingItem"];
+  const { mutation: mutationOptions, request: requestOptions } = options
+    ? options.mutation &&
+      "mutationKey" in options.mutation &&
+      options.mutation.mutationKey
+      ? options
+      : { ...options, mutation: { ...options.mutation, mutationKey } }
+    : { mutation: { mutationKey }, request: undefined };
+
+  const mutationFn: MutationFunction<
+    Awaited<ReturnType<typeof toggleShoppingItem>>,
+    { data: BodyType<ToggleShoppingItemBody> }
+  > = (props) => {
+    const { data } = props ?? {};
+
+    return toggleShoppingItem(data, requestOptions);
+  };
+
+  return { mutationFn, ...mutationOptions };
+};
+
+export type ToggleShoppingItemMutationResult = NonNullable<
+  Awaited<ReturnType<typeof toggleShoppingItem>>
+>;
+export type ToggleShoppingItemMutationBody = BodyType<ToggleShoppingItemBody>;
+export type ToggleShoppingItemMutationError = ErrorType<unknown>;
+
+/**
+ * @summary Check or uncheck a shopping list item
+ */
+export const useToggleShoppingItem = <
+  TError = ErrorType<unknown>,
+  TContext = unknown,
+>(options?: {
+  mutation?: UseMutationOptions<
+    Awaited<ReturnType<typeof toggleShoppingItem>>,
+    TError,
+    { data: BodyType<ToggleShoppingItemBody> },
+    TContext
+  >;
+  request?: SecondParameter<typeof customFetch>;
+}): UseMutationResult<
+  Awaited<ReturnType<typeof toggleShoppingItem>>,
+  TError,
+  { data: BodyType<ToggleShoppingItemBody> },
+  TContext
+> => {
+  return useMutation(getToggleShoppingItemMutationOptions(options));
+};
+
+/**
+ * @summary List garden zones with plant positions
+ */
+export const getGetGardenZonesUrl = () => {
+  return `/api/zones`;
+};
+
+export const getGardenZones = async (
+  options?: RequestInit,
+): Promise<GardenZone[]> => {
+  return customFetch<GardenZone[]>(getGetGardenZonesUrl(), {
+    ...options,
+    method: "GET",
+  });
+};
+
+export const getGetGardenZonesQueryKey = () => {
+  return [`/api/zones`] as const;
+};
+
+export const getGetGardenZonesQueryOptions = <
+  TData = Awaited<ReturnType<typeof getGardenZones>>,
+  TError = ErrorType<unknown>,
+>(options?: {
+  query?: UseQueryOptions<
+    Awaited<ReturnType<typeof getGardenZones>>,
+    TError,
+    TData
+  >;
+  request?: SecondParameter<typeof customFetch>;
+}) => {
+  const { query: queryOptions, request: requestOptions } = options ?? {};
+
+  const queryKey = queryOptions?.queryKey ?? getGetGardenZonesQueryKey();
+
+  const queryFn: QueryFunction<Awaited<ReturnType<typeof getGardenZones>>> = ({
+    signal,
+  }) => getGardenZones({ signal, ...requestOptions });
+
+  return { queryKey, queryFn, ...queryOptions } as UseQueryOptions<
+    Awaited<ReturnType<typeof getGardenZones>>,
+    TError,
+    TData
+  > & { queryKey: QueryKey };
+};
+
+export type GetGardenZonesQueryResult = NonNullable<
+  Awaited<ReturnType<typeof getGardenZones>>
+>;
+export type GetGardenZonesQueryError = ErrorType<unknown>;
+
+/**
+ * @summary List garden zones with plant positions
+ */
+
+export function useGetGardenZones<
+  TData = Awaited<ReturnType<typeof getGardenZones>>,
+  TError = ErrorType<unknown>,
+>(options?: {
+  query?: UseQueryOptions<
+    Awaited<ReturnType<typeof getGardenZones>>,
+    TError,
+    TData
+  >;
+  request?: SecondParameter<typeof customFetch>;
+}): UseQueryResult<TData, TError> & { queryKey: QueryKey } {
+  const queryOptions = getGetGardenZonesQueryOptions(options);
+
+  const query = useQuery(queryOptions) as UseQueryResult<TData, TError> & {
+    queryKey: QueryKey;
+  };
+
+  return { ...query, queryKey: queryOptions.queryKey };
+}
+
+/**
+ * @summary Create a new garden zone
+ */
+export const getCreateGardenZoneUrl = () => {
+  return `/api/zones`;
+};
+
+export const createGardenZone = async (
+  createGardenZoneBody: CreateGardenZoneBody,
+  options?: RequestInit,
+): Promise<GardenZone> => {
+  return customFetch<GardenZone>(getCreateGardenZoneUrl(), {
+    ...options,
+    method: "POST",
+    headers: { "Content-Type": "application/json", ...options?.headers },
+    body: JSON.stringify(createGardenZoneBody),
+  });
+};
+
+export const getCreateGardenZoneMutationOptions = <
+  TError = ErrorType<unknown>,
+  TContext = unknown,
+>(options?: {
+  mutation?: UseMutationOptions<
+    Awaited<ReturnType<typeof createGardenZone>>,
+    TError,
+    { data: BodyType<CreateGardenZoneBody> },
+    TContext
+  >;
+  request?: SecondParameter<typeof customFetch>;
+}): UseMutationOptions<
+  Awaited<ReturnType<typeof createGardenZone>>,
+  TError,
+  { data: BodyType<CreateGardenZoneBody> },
+  TContext
+> => {
+  const mutationKey = ["createGardenZone"];
+  const { mutation: mutationOptions, request: requestOptions } = options
+    ? options.mutation &&
+      "mutationKey" in options.mutation &&
+      options.mutation.mutationKey
+      ? options
+      : { ...options, mutation: { ...options.mutation, mutationKey } }
+    : { mutation: { mutationKey }, request: undefined };
+
+  const mutationFn: MutationFunction<
+    Awaited<ReturnType<typeof createGardenZone>>,
+    { data: BodyType<CreateGardenZoneBody> }
+  > = (props) => {
+    const { data } = props ?? {};
+
+    return createGardenZone(data, requestOptions);
+  };
+
+  return { mutationFn, ...mutationOptions };
+};
+
+export type CreateGardenZoneMutationResult = NonNullable<
+  Awaited<ReturnType<typeof createGardenZone>>
+>;
+export type CreateGardenZoneMutationBody = BodyType<CreateGardenZoneBody>;
+export type CreateGardenZoneMutationError = ErrorType<unknown>;
+
+/**
+ * @summary Create a new garden zone
+ */
+export const useCreateGardenZone = <
+  TError = ErrorType<unknown>,
+  TContext = unknown,
+>(options?: {
+  mutation?: UseMutationOptions<
+    Awaited<ReturnType<typeof createGardenZone>>,
+    TError,
+    { data: BodyType<CreateGardenZoneBody> },
+    TContext
+  >;
+  request?: SecondParameter<typeof customFetch>;
+}): UseMutationResult<
+  Awaited<ReturnType<typeof createGardenZone>>,
+  TError,
+  { data: BodyType<CreateGardenZoneBody> },
+  TContext
+> => {
+  return useMutation(getCreateGardenZoneMutationOptions(options));
+};
+
+/**
+ * @summary Update a garden zone
+ */
+export const getUpdateGardenZoneUrl = (zoneId: number) => {
+  return `/api/zones/${zoneId}`;
+};
+
+export const updateGardenZone = async (
+  zoneId: number,
+  updateGardenZoneBody: UpdateGardenZoneBody,
+  options?: RequestInit,
+): Promise<GardenZone> => {
+  return customFetch<GardenZone>(getUpdateGardenZoneUrl(zoneId), {
+    ...options,
+    method: "PATCH",
+    headers: { "Content-Type": "application/json", ...options?.headers },
+    body: JSON.stringify(updateGardenZoneBody),
+  });
+};
+
+export const getUpdateGardenZoneMutationOptions = <
+  TError = ErrorType<unknown>,
+  TContext = unknown,
+>(options?: {
+  mutation?: UseMutationOptions<
+    Awaited<ReturnType<typeof updateGardenZone>>,
+    TError,
+    { zoneId: number; data: BodyType<UpdateGardenZoneBody> },
+    TContext
+  >;
+  request?: SecondParameter<typeof customFetch>;
+}): UseMutationOptions<
+  Awaited<ReturnType<typeof updateGardenZone>>,
+  TError,
+  { zoneId: number; data: BodyType<UpdateGardenZoneBody> },
+  TContext
+> => {
+  const mutationKey = ["updateGardenZone"];
+  const { mutation: mutationOptions, request: requestOptions } = options
+    ? options.mutation &&
+      "mutationKey" in options.mutation &&
+      options.mutation.mutationKey
+      ? options
+      : { ...options, mutation: { ...options.mutation, mutationKey } }
+    : { mutation: { mutationKey }, request: undefined };
+
+  const mutationFn: MutationFunction<
+    Awaited<ReturnType<typeof updateGardenZone>>,
+    { zoneId: number; data: BodyType<UpdateGardenZoneBody> }
+  > = (props) => {
+    const { zoneId, data } = props ?? {};
+
+    return updateGardenZone(zoneId, data, requestOptions);
+  };
+
+  return { mutationFn, ...mutationOptions };
+};
+
+export type UpdateGardenZoneMutationResult = NonNullable<
+  Awaited<ReturnType<typeof updateGardenZone>>
+>;
+export type UpdateGardenZoneMutationBody = BodyType<UpdateGardenZoneBody>;
+export type UpdateGardenZoneMutationError = ErrorType<unknown>;
+
+/**
+ * @summary Update a garden zone
+ */
+export const useUpdateGardenZone = <
+  TError = ErrorType<unknown>,
+  TContext = unknown,
+>(options?: {
+  mutation?: UseMutationOptions<
+    Awaited<ReturnType<typeof updateGardenZone>>,
+    TError,
+    { zoneId: number; data: BodyType<UpdateGardenZoneBody> },
+    TContext
+  >;
+  request?: SecondParameter<typeof customFetch>;
+}): UseMutationResult<
+  Awaited<ReturnType<typeof updateGardenZone>>,
+  TError,
+  { zoneId: number; data: BodyType<UpdateGardenZoneBody> },
+  TContext
+> => {
+  return useMutation(getUpdateGardenZoneMutationOptions(options));
+};
+
+/**
+ * @summary Delete a garden zone
+ */
+export const getDeleteGardenZoneUrl = (zoneId: number) => {
+  return `/api/zones/${zoneId}`;
+};
+
+export const deleteGardenZone = async (
+  zoneId: number,
+  options?: RequestInit,
+): Promise<void> => {
+  return customFetch<void>(getDeleteGardenZoneUrl(zoneId), {
+    ...options,
+    method: "DELETE",
+  });
+};
+
+export const getDeleteGardenZoneMutationOptions = <
+  TError = ErrorType<unknown>,
+  TContext = unknown,
+>(options?: {
+  mutation?: UseMutationOptions<
+    Awaited<ReturnType<typeof deleteGardenZone>>,
+    TError,
+    { zoneId: number },
+    TContext
+  >;
+  request?: SecondParameter<typeof customFetch>;
+}): UseMutationOptions<
+  Awaited<ReturnType<typeof deleteGardenZone>>,
+  TError,
+  { zoneId: number },
+  TContext
+> => {
+  const mutationKey = ["deleteGardenZone"];
+  const { mutation: mutationOptions, request: requestOptions } = options
+    ? options.mutation &&
+      "mutationKey" in options.mutation &&
+      options.mutation.mutationKey
+      ? options
+      : { ...options, mutation: { ...options.mutation, mutationKey } }
+    : { mutation: { mutationKey }, request: undefined };
+
+  const mutationFn: MutationFunction<
+    Awaited<ReturnType<typeof deleteGardenZone>>,
+    { zoneId: number }
+  > = (props) => {
+    const { zoneId } = props ?? {};
+
+    return deleteGardenZone(zoneId, requestOptions);
+  };
+
+  return { mutationFn, ...mutationOptions };
+};
+
+export type DeleteGardenZoneMutationResult = NonNullable<
+  Awaited<ReturnType<typeof deleteGardenZone>>
+>;
+
+export type DeleteGardenZoneMutationError = ErrorType<unknown>;
+
+/**
+ * @summary Delete a garden zone
+ */
+export const useDeleteGardenZone = <
+  TError = ErrorType<unknown>,
+  TContext = unknown,
+>(options?: {
+  mutation?: UseMutationOptions<
+    Awaited<ReturnType<typeof deleteGardenZone>>,
+    TError,
+    { zoneId: number },
+    TContext
+  >;
+  request?: SecondParameter<typeof customFetch>;
+}): UseMutationResult<
+  Awaited<ReturnType<typeof deleteGardenZone>>,
+  TError,
+  { zoneId: number },
+  TContext
+> => {
+  return useMutation(getDeleteGardenZoneMutationOptions(options));
+};
+
+/**
+ * @summary Place a plant at a position in a zone
+ */
+export const getPlacePlantInZoneUrl = (zoneId: number) => {
+  return `/api/zones/${zoneId}/plants`;
+};
+
+export const placePlantInZone = async (
+  zoneId: number,
+  placePlantInZoneBody: PlacePlantInZoneBody,
+  options?: RequestInit,
+): Promise<PlacePlantInZone201> => {
+  return customFetch<PlacePlantInZone201>(getPlacePlantInZoneUrl(zoneId), {
+    ...options,
+    method: "POST",
+    headers: { "Content-Type": "application/json", ...options?.headers },
+    body: JSON.stringify(placePlantInZoneBody),
+  });
+};
+
+export const getPlacePlantInZoneMutationOptions = <
+  TError = ErrorType<unknown>,
+  TContext = unknown,
+>(options?: {
+  mutation?: UseMutationOptions<
+    Awaited<ReturnType<typeof placePlantInZone>>,
+    TError,
+    { zoneId: number; data: BodyType<PlacePlantInZoneBody> },
+    TContext
+  >;
+  request?: SecondParameter<typeof customFetch>;
+}): UseMutationOptions<
+  Awaited<ReturnType<typeof placePlantInZone>>,
+  TError,
+  { zoneId: number; data: BodyType<PlacePlantInZoneBody> },
+  TContext
+> => {
+  const mutationKey = ["placePlantInZone"];
+  const { mutation: mutationOptions, request: requestOptions } = options
+    ? options.mutation &&
+      "mutationKey" in options.mutation &&
+      options.mutation.mutationKey
+      ? options
+      : { ...options, mutation: { ...options.mutation, mutationKey } }
+    : { mutation: { mutationKey }, request: undefined };
+
+  const mutationFn: MutationFunction<
+    Awaited<ReturnType<typeof placePlantInZone>>,
+    { zoneId: number; data: BodyType<PlacePlantInZoneBody> }
+  > = (props) => {
+    const { zoneId, data } = props ?? {};
+
+    return placePlantInZone(zoneId, data, requestOptions);
+  };
+
+  return { mutationFn, ...mutationOptions };
+};
+
+export type PlacePlantInZoneMutationResult = NonNullable<
+  Awaited<ReturnType<typeof placePlantInZone>>
+>;
+export type PlacePlantInZoneMutationBody = BodyType<PlacePlantInZoneBody>;
+export type PlacePlantInZoneMutationError = ErrorType<unknown>;
+
+/**
+ * @summary Place a plant at a position in a zone
+ */
+export const usePlacePlantInZone = <
+  TError = ErrorType<unknown>,
+  TContext = unknown,
+>(options?: {
+  mutation?: UseMutationOptions<
+    Awaited<ReturnType<typeof placePlantInZone>>,
+    TError,
+    { zoneId: number; data: BodyType<PlacePlantInZoneBody> },
+    TContext
+  >;
+  request?: SecondParameter<typeof customFetch>;
+}): UseMutationResult<
+  Awaited<ReturnType<typeof placePlantInZone>>,
+  TError,
+  { zoneId: number; data: BodyType<PlacePlantInZoneBody> },
+  TContext
+> => {
+  return useMutation(getPlacePlantInZoneMutationOptions(options));
+};
+
+/**
+ * @summary Update plant position in a zone
+ */
+export const getUpdatePlantPositionUrl = (zoneId: number, plantId: number) => {
+  return `/api/zones/${zoneId}/plants/${plantId}`;
+};
+
+export const updatePlantPosition = async (
+  zoneId: number,
+  plantId: number,
+  updatePlantPositionBody: UpdatePlantPositionBody,
+  options?: RequestInit,
+): Promise<UpdatePlantPosition200> => {
+  return customFetch<UpdatePlantPosition200>(
+    getUpdatePlantPositionUrl(zoneId, plantId),
+    {
+      ...options,
+      method: "PATCH",
+      headers: { "Content-Type": "application/json", ...options?.headers },
+      body: JSON.stringify(updatePlantPositionBody),
+    },
+  );
+};
+
+export const getUpdatePlantPositionMutationOptions = <
+  TError = ErrorType<unknown>,
+  TContext = unknown,
+>(options?: {
+  mutation?: UseMutationOptions<
+    Awaited<ReturnType<typeof updatePlantPosition>>,
+    TError,
+    {
+      zoneId: number;
+      plantId: number;
+      data: BodyType<UpdatePlantPositionBody>;
+    },
+    TContext
+  >;
+  request?: SecondParameter<typeof customFetch>;
+}): UseMutationOptions<
+  Awaited<ReturnType<typeof updatePlantPosition>>,
+  TError,
+  { zoneId: number; plantId: number; data: BodyType<UpdatePlantPositionBody> },
+  TContext
+> => {
+  const mutationKey = ["updatePlantPosition"];
+  const { mutation: mutationOptions, request: requestOptions } = options
+    ? options.mutation &&
+      "mutationKey" in options.mutation &&
+      options.mutation.mutationKey
+      ? options
+      : { ...options, mutation: { ...options.mutation, mutationKey } }
+    : { mutation: { mutationKey }, request: undefined };
+
+  const mutationFn: MutationFunction<
+    Awaited<ReturnType<typeof updatePlantPosition>>,
+    { zoneId: number; plantId: number; data: BodyType<UpdatePlantPositionBody> }
+  > = (props) => {
+    const { zoneId, plantId, data } = props ?? {};
+
+    return updatePlantPosition(zoneId, plantId, data, requestOptions);
+  };
+
+  return { mutationFn, ...mutationOptions };
+};
+
+export type UpdatePlantPositionMutationResult = NonNullable<
+  Awaited<ReturnType<typeof updatePlantPosition>>
+>;
+export type UpdatePlantPositionMutationBody = BodyType<UpdatePlantPositionBody>;
+export type UpdatePlantPositionMutationError = ErrorType<unknown>;
+
+/**
+ * @summary Update plant position in a zone
+ */
+export const useUpdatePlantPosition = <
+  TError = ErrorType<unknown>,
+  TContext = unknown,
+>(options?: {
+  mutation?: UseMutationOptions<
+    Awaited<ReturnType<typeof updatePlantPosition>>,
+    TError,
+    {
+      zoneId: number;
+      plantId: number;
+      data: BodyType<UpdatePlantPositionBody>;
+    },
+    TContext
+  >;
+  request?: SecondParameter<typeof customFetch>;
+}): UseMutationResult<
+  Awaited<ReturnType<typeof updatePlantPosition>>,
+  TError,
+  { zoneId: number; plantId: number; data: BodyType<UpdatePlantPositionBody> },
+  TContext
+> => {
+  return useMutation(getUpdatePlantPositionMutationOptions(options));
+};
+
+/**
+ * @summary Remove plant from a zone
+ */
+export const getRemovePlantFromZoneUrl = (zoneId: number, plantId: number) => {
+  return `/api/zones/${zoneId}/plants/${plantId}`;
+};
+
+export const removePlantFromZone = async (
+  zoneId: number,
+  plantId: number,
+  options?: RequestInit,
+): Promise<void> => {
+  return customFetch<void>(getRemovePlantFromZoneUrl(zoneId, plantId), {
+    ...options,
+    method: "DELETE",
+  });
+};
+
+export const getRemovePlantFromZoneMutationOptions = <
+  TError = ErrorType<unknown>,
+  TContext = unknown,
+>(options?: {
+  mutation?: UseMutationOptions<
+    Awaited<ReturnType<typeof removePlantFromZone>>,
+    TError,
+    { zoneId: number; plantId: number },
+    TContext
+  >;
+  request?: SecondParameter<typeof customFetch>;
+}): UseMutationOptions<
+  Awaited<ReturnType<typeof removePlantFromZone>>,
+  TError,
+  { zoneId: number; plantId: number },
+  TContext
+> => {
+  const mutationKey = ["removePlantFromZone"];
+  const { mutation: mutationOptions, request: requestOptions } = options
+    ? options.mutation &&
+      "mutationKey" in options.mutation &&
+      options.mutation.mutationKey
+      ? options
+      : { ...options, mutation: { ...options.mutation, mutationKey } }
+    : { mutation: { mutationKey }, request: undefined };
+
+  const mutationFn: MutationFunction<
+    Awaited<ReturnType<typeof removePlantFromZone>>,
+    { zoneId: number; plantId: number }
+  > = (props) => {
+    const { zoneId, plantId } = props ?? {};
+
+    return removePlantFromZone(zoneId, plantId, requestOptions);
+  };
+
+  return { mutationFn, ...mutationOptions };
+};
+
+export type RemovePlantFromZoneMutationResult = NonNullable<
+  Awaited<ReturnType<typeof removePlantFromZone>>
+>;
+
+export type RemovePlantFromZoneMutationError = ErrorType<unknown>;
+
+/**
+ * @summary Remove plant from a zone
+ */
+export const useRemovePlantFromZone = <
+  TError = ErrorType<unknown>,
+  TContext = unknown,
+>(options?: {
+  mutation?: UseMutationOptions<
+    Awaited<ReturnType<typeof removePlantFromZone>>,
+    TError,
+    { zoneId: number; plantId: number },
+    TContext
+  >;
+  request?: SecondParameter<typeof customFetch>;
+}): UseMutationResult<
+  Awaited<ReturnType<typeof removePlantFromZone>>,
+  TError,
+  { zoneId: number; plantId: number },
+  TContext
+> => {
+  return useMutation(getRemovePlantFromZoneMutationOptions(options));
 };

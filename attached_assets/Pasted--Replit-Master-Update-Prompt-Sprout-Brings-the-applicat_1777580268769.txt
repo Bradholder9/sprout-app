@@ -1,0 +1,1462 @@
+# Replit Master Update Prompt — Sprout
+## Brings the application up to current specification from the NRC zone fix
+
+The last prompt applied to this application replaced Claude's zone guessing
+with the NRC and USDA REST APIs. This prompt applies everything built since
+then in one complete pass. Work through every section in order.
+
+---
+
+# SECTION 1 — LOCATION INPUT REDESIGN
+## Replace postal code input with city + province/state using Geocodio
+
+The postal code input is broken for Canadian users — Nominatim resolves
+Canadian postal codes unreliably. Replace entirely with city + province
+input using Geocodio.
+
+The Geocodio API key is stored in Replit Secrets as `geocodia_api`.
+Use `process.env.geocodia_api` everywhere. Do not use any other name.
+
+### Step 1A — Replace /server/utils/geocode.js entirely
+
+```javascript
+const GEOCODIO_BASE = 'https://api.geocod.io/v1.12/geocode';
+
+async function cityToCoords(city, provinceOrState, country) {
+  const apiKey = process.env.geocodia_api;
+  if (!apiKey) throw new Error('geocodia_api secret not found in environment');
+
+  const countryCode = country === 'Canada' ? 'CA' : 'US';
+  const query = `${city.trim()}, ${provinceOrState.trim()}, ${country}`;
+
+  const url = new URL(GEOCODIO_BASE);
+  url.searchParams.set('q', query);
+  url.searchParams.set('api_key', apiKey);
+  url.searchParams.set('country', countryCode);
+  url.searchParams.set('limit', '1');
+
+  const response = await fetch(url.toString());
+  if (!response.ok) throw new Error(`Geocodio request failed: ${response.status}`);
+
+  const data = await response.json();
+  if (!data.results || data.results.length === 0) throw new Error('LOCATION_NOT_FOUND');
+
+  const result = data.results[0];
+  const location = result.location;
+  const components = result.address_components;
+
+  return {
+    lat: location.lat,
+    lon: location.lng,
+    city: components.city || city,
+    province: components.state || provinceOrState,
+    country,
+    displayName: `${components.city || city}, ${components.state || provinceOrState}`,
+    formattedAddress: result.formatted_address,
+    accuracy: result.accuracy,
+    accuracyType: result.accuracy_type
+  };
+}
+
+const CANADIAN_PROVINCES = [
+  { code: 'AB', name: 'Alberta' }, { code: 'BC', name: 'British Columbia' },
+  { code: 'MB', name: 'Manitoba' }, { code: 'NB', name: 'New Brunswick' },
+  { code: 'NL', name: 'Newfoundland and Labrador' }, { code: 'NS', name: 'Nova Scotia' },
+  { code: 'NT', name: 'Northwest Territories' }, { code: 'NU', name: 'Nunavut' },
+  { code: 'ON', name: 'Ontario' }, { code: 'PE', name: 'Prince Edward Island' },
+  { code: 'QC', name: 'Quebec' }, { code: 'SK', name: 'Saskatchewan' },
+  { code: 'YT', name: 'Yukon' }
+];
+
+const US_STATES = [
+  { code: 'AL', name: 'Alabama' }, { code: 'AK', name: 'Alaska' },
+  { code: 'AZ', name: 'Arizona' }, { code: 'AR', name: 'Arkansas' },
+  { code: 'CA', name: 'California' }, { code: 'CO', name: 'Colorado' },
+  { code: 'CT', name: 'Connecticut' }, { code: 'DE', name: 'Delaware' },
+  { code: 'FL', name: 'Florida' }, { code: 'GA', name: 'Georgia' },
+  { code: 'HI', name: 'Hawaii' }, { code: 'ID', name: 'Idaho' },
+  { code: 'IL', name: 'Illinois' }, { code: 'IN', name: 'Indiana' },
+  { code: 'IA', name: 'Iowa' }, { code: 'KS', name: 'Kansas' },
+  { code: 'KY', name: 'Kentucky' }, { code: 'LA', name: 'Louisiana' },
+  { code: 'ME', name: 'Maine' }, { code: 'MD', name: 'Maryland' },
+  { code: 'MA', name: 'Massachusetts' }, { code: 'MI', name: 'Michigan' },
+  { code: 'MN', name: 'Minnesota' }, { code: 'MS', name: 'Mississippi' },
+  { code: 'MO', name: 'Missouri' }, { code: 'MT', name: 'Montana' },
+  { code: 'NE', name: 'Nebraska' }, { code: 'NV', name: 'Nevada' },
+  { code: 'NH', name: 'New Hampshire' }, { code: 'NJ', name: 'New Jersey' },
+  { code: 'NM', name: 'New Mexico' }, { code: 'NY', name: 'New York' },
+  { code: 'NC', name: 'North Carolina' }, { code: 'ND', name: 'North Dakota' },
+  { code: 'OH', name: 'Ohio' }, { code: 'OK', name: 'Oklahoma' },
+  { code: 'OR', name: 'Oregon' }, { code: 'PA', name: 'Pennsylvania' },
+  { code: 'RI', name: 'Rhode Island' }, { code: 'SC', name: 'South Carolina' },
+  { code: 'SD', name: 'South Dakota' }, { code: 'TN', name: 'Tennessee' },
+  { code: 'TX', name: 'Texas' }, { code: 'UT', name: 'Utah' },
+  { code: 'VT', name: 'Vermont' }, { code: 'VA', name: 'Virginia' },
+  { code: 'WA', name: 'Washington' }, { code: 'WV', name: 'West Virginia' },
+  { code: 'WI', name: 'Wisconsin' }, { code: 'WY', name: 'Wyoming' }
+];
+
+module.exports = { cityToCoords, CANADIAN_PROVINCES, US_STATES };
+```
+
+### Step 1B — Database migration for city-based location
+
+```sql
+ALTER TABLE users ADD COLUMN city TEXT;
+ALTER TABLE users ADD COLUMN province_state TEXT;
+ALTER TABLE users ADD COLUMN country TEXT DEFAULT 'Canada';
+ALTER TABLE users ADD COLUMN location_display TEXT;
+```
+
+### Step 1C — Update /server/ai/climate.js to use cityToCoords
+
+Replace the postalCodeToCoords call with cityToCoords. The function signature
+changes from generateClimateProfile(postalCode) to
+generateClimateProfile(city, provinceOrState, country).
+
+Inside the function:
+1. Call cityToCoords(city, provinceOrState, country) to get coords
+2. Call getVerifiedFrostDates(coords.lat, coords.lon) — unchanged
+3. Call getHardinessZone(coords.lat, coords.lon, country) — already implemented
+4. Call Claude for narrative only — unchanged
+5. Overwrite zone and frost fields with verified API data — unchanged
+
+Update the climate route to accept { city, provinceOrState, country }
+instead of { postalCode }.
+
+### Step 1D — Rebuild the location input UI
+
+Replace the single postal code text input with this three-field layout
+on both the onboarding screen and the Settings location edit screen:
+
+Field 1 — Country toggle
+Two pill buttons: "🍁 Canada" and "🇺🇸 United States"
+Selected: forest background, cream text. Unselected: cream bg, forest border.
+Default: Canada.
+
+Field 2 — City input
+Label: "YOUR CITY" in DM Sans 11px sage uppercase
+Input: DM Sans 16px, cream bg, 1.5px forest border, 12px border-radius
+Placeholder: "e.g. Paris"
+
+Field 3 — Province/State selector
+Label: "PROVINCE" or "STATE" depending on country selected
+Display as pill grid, 4 columns, showing 2-letter codes
+Selected pill: forest bg, cream text. Unselected: cream bg, border `#e8e4de`
+Province name shown below the grid when selected
+
+Confirm button: disabled (grey) until city + province both filled.
+Active: terracotta. Label: "Build my climate profile →"
+
+Loading state: animated growing plant + "Finding your climate in [City], [Province]..."
+
+Success state card showing:
+- "[City], [Province] ✓" in Cormorant Garamond 500 20px
+- "Zone [X] · [N] growing days"
+- 2-sentence climate description in italic
+- "Based on: [formattedAddress]" in 9px sage
+Then: "That's my garden →" terracotta button
+
+Error state: "We couldn't find [City], [Province] — check the spelling and try again."
+
+Home screen climate pill update:
+Change from: "Zone 6a · Frost Oct 12 · 169 growing days"
+Change to: "Zone 6a · Paris, ON · 169 growing days"
+Use coords.displayName (e.g. "Paris, ON") in place of frost date.
+Frost date moves to Settings and plant profile warnings only.
+
+Settings location card update:
+Show "YOUR LOCATION" with the resolved city, province, country.
+Tapping "Edit →" opens a bottom sheet with the same three-field layout.
+On save: regenerate climate profile and all plant schedules.
+
+---
+
+# SECTION 2 — PLANT DATA ACCURACY ENGINE
+## Three-tier verified data pipeline for trustworthy care advice
+
+### Step 2A — Add API keys to Replit Secrets
+
+Two new secrets needed:
+- `perenual_api` — from perenual.com (free account, 100 req/day)
+- `trefle_api` — from trefle.io (free account, 120 req/min)
+
+### Step 2B — Create /server/utils/perenual.js
+
+```javascript
+const PERENUAL_BASE = 'https://perenual.com/api';
+const cache = new Map();
+
+async function getPlantCareData(scientificName, commonName) {
+  const apiKey = process.env.perenual_api;
+  if (!apiKey) { console.warn('perenual_api not set'); return null; }
+
+  const searchTerm = scientificName || commonName;
+  if (!searchTerm) return null;
+
+  const cacheKey = searchTerm.toLowerCase().trim();
+  if (cache.has(cacheKey)) return cache.get(cacheKey);
+
+  try {
+    const searchUrl = `${PERENUAL_BASE}/species-list?key=${apiKey}&q=${encodeURIComponent(searchTerm)}&page=1`;
+    const searchRes = await fetch(searchUrl);
+    if (!searchRes.ok) return null;
+
+    const searchData = await searchRes.json();
+    if (!searchData.data || searchData.data.length === 0) return null;
+
+    const speciesId = searchData.data[0].id;
+    const detailRes = await fetch(`${PERENUAL_BASE}/species/details/${speciesId}?key=${apiKey}`);
+    if (!detailRes.ok) return null;
+
+    const detail = await detailRes.json();
+
+    const careData = {
+      perenual_id: speciesId,
+      matched_scientific_name: searchData.data[0].scientific_name?.[0],
+      watering: detail.watering || null,
+      watering_general_benchmark: detail.watering_general_benchmark || null,
+      sunlight: detail.sunlight || null,
+      pruning_month: detail.pruning_month || null,
+      pruning_count: detail.pruning_count || null,
+      growth_rate: detail.growth_rate || null,
+      maintenance: detail.maintenance || null,
+      flowering_season: detail.flowering_season || null,
+      harvest_season: detail.harvest_season || null,
+      harvest_method: detail.harvest_method || null,
+      hardiness: detail.hardiness || null,
+      soil: detail.soil || null,
+      ph_minimum: detail.ph?.minimum || null,
+      ph_maximum: detail.ph?.maximum || null,
+      cycle: detail.cycle || null,
+      pest_susceptibility: detail.pest_susceptibility || null,
+      poisonous_to_humans: detail.poisonous_to_humans || false,
+      poisonous_to_pets: detail.poisonous_to_pets || false,
+      edible_fruit: detail.edible_fruit || false,
+      fruiting_season: detail.fruiting_season || null,
+      indoor: detail.indoor || false,
+      data_source: 'Perenual Plant Database',
+      data_confidence: 'species_level'
+    };
+
+    cache.set(cacheKey, careData);
+    return careData;
+  } catch (err) {
+    console.error(`Perenual lookup error for "${searchTerm}":`, err.message);
+    return null;
+  }
+}
+
+module.exports = { getPlantCareData };
+```
+
+### Step 2C — Create /server/utils/trefle.js
+
+```javascript
+const TREFLE_BASE = 'https://trefle.io/api/v1';
+const cache = new Map();
+
+async function getBotanicalFacts(scientificName, commonName) {
+  const apiKey = process.env.trefle_api;
+  if (!apiKey) { console.warn('trefle_api not set'); return null; }
+
+  const searchTerm = scientificName || commonName;
+  if (!searchTerm) return null;
+
+  const cacheKey = `trefle_${searchTerm.toLowerCase().trim()}`;
+  if (cache.has(cacheKey)) return cache.get(cacheKey);
+
+  try {
+    const searchRes = await fetch(
+      `${TREFLE_BASE}/plants/search?token=${apiKey}&q=${encodeURIComponent(searchTerm)}&limit=1`
+    );
+    if (!searchRes.ok) return null;
+
+    const searchData = await searchRes.json();
+    if (!searchData.data || searchData.data.length === 0) return null;
+
+    const plantId = searchData.data[0].id;
+    const detailRes = await fetch(`${TREFLE_BASE}/species/${plantId}?token=${apiKey}`);
+    if (!detailRes.ok) return null;
+
+    const d = (await detailRes.json()).data;
+
+    const botanicalFacts = {
+      trefle_id: d.id,
+      scientific_name: d.scientific_name,
+      minimum_temperature_degC: d.growth?.minimum_temperature?.deg_c ?? null,
+      minimum_temperature_degF: d.growth?.minimum_temperature?.deg_f ?? null,
+      light_requirement: d.growth?.light ?? null,
+      soil_humidity: d.growth?.soil_humidity ?? null,
+      drought_tolerance: d.specifications?.drought_tolerance ?? null,
+      soil_nutriments: d.growth?.soil_nutriments ?? null,
+      ph_minimum: d.growth?.ph?.minimum ?? null,
+      ph_maximum: d.growth?.ph?.maximum ?? null,
+      growth_rate: d.specifications?.growth_rate ?? null,
+      growth_habit: d.specifications?.growth_habit ?? null,
+      average_height_cm: d.specifications?.average_height?.cm ?? null,
+      duration: d.duration ?? null,
+      edible: d.edible ?? false,
+      edible_part: d.edible_part ?? null,
+      vegetable: d.vegetable ?? false,
+      spread_cm: d.growth?.spread?.cm ?? null,
+      planting_days_to_harvest: d.growth?.days_to_harvest ?? null,
+      data_source: 'Trefle Botanical Database',
+      data_confidence: 'species_level'
+    };
+
+    cache.set(cacheKey, botanicalFacts);
+    return botanicalFacts;
+  } catch (err) {
+    console.error(`Trefle lookup error for "${searchTerm}":`, err.message);
+    return null;
+  }
+}
+
+module.exports = { getBotanicalFacts };
+```
+
+### Step 2D — Create /server/ai/plantLookup.js
+
+```javascript
+const { getPlantCareData } = require('../utils/perenual');
+const { getBotanicalFacts } = require('../utils/trefle');
+
+async function gatherVerifiedPlantData(scientificName, commonName) {
+  // Strip cultivar name before API lookup — neither API handles cultivars
+  // "Lavandula angustifolia 'Hidcote Blue'" → "Lavandula angustifolia"
+  const cleanScientific = scientificName
+    ? scientificName.replace(/['"].*['"]/, '').replace(/\(.*\)/, '').trim()
+    : null;
+
+  const [perenualData, trefleData] = await Promise.allSettled([
+    getPlantCareData(cleanScientific, commonName),
+    getBotanicalFacts(cleanScientific, commonName)
+  ]);
+
+  return {
+    perenual: perenualData.status === 'fulfilled' ? perenualData.value : null,
+    trefle: trefleData.status === 'fulfilled' ? trefleData.value : null,
+    sources_available: {
+      perenual: perenualData.status === 'fulfilled' && !!perenualData.value,
+      trefle: trefleData.status === 'fulfilled' && !!trefleData.value
+    }
+  };
+}
+
+module.exports = { gatherVerifiedPlantData };
+```
+
+### Step 2E — Expand tag extraction prompt in /server/ai/extract.js
+
+Replace the existing tag extraction user prompt with this expanded version
+that captures every piece of information on the tag:
+
+```javascript
+const userPrompt = `Extract everything from this plant tag image.
+Return this exact JSON — set any unreadable field to null, never guess:
+{
+  "common_name": "string or null",
+  "scientific_name": "full scientific name e.g. Lavandula angustifolia, or null",
+  "cultivar_name": "variety name only e.g. Hidcote Blue — without species, or null",
+  "plant_type": "annual/perennial/shrub/tree/vegetable/herb/fruit/houseplant/succulent/fern/grass/bulb/other",
+  "sun_requirements": "full_sun/partial_sun/full_shade or null",
+  "water_needs": "low/medium/high or null",
+  "mature_height": "exact string as printed e.g. 30-60cm, or null",
+  "mature_spread": "exact string as printed, or null",
+  "spacing": "exact spacing instruction as printed, or null",
+  "hardiness_zone_on_tag": "zone info if printed on tag, or null",
+  "bloom_time": "exact string as printed, or null",
+  "bloom_colour": "string or null",
+  "fruiting_season": "for edibles — harvest time as printed, or null",
+  "days_to_harvest": "for vegetables — days to harvest if printed, or null",
+  "special_features": "bullet points or features from tag as a single string, or null",
+  "disease_resistance": "any disease resistance claims, or null",
+  "fertilizer_on_tag": "EXACT fertilizer instructions verbatim, or null",
+  "soil_notes": "EXACT soil instructions verbatim, or null",
+  "planting_depth": "planting depth if printed, or null",
+  "planting_instructions": "any planting instructions verbatim, or null",
+  "grower_notes": "any additional care tips verbatim, or null",
+  "all_other_text": "any remaining text not captured above, verbatim, or null",
+  "confidence": "high/medium/low",
+  "unreadable_fields": ["array of field names that were partially visible but unreadable"]
+}`;
+```
+
+### Step 2F — Rebuild /server/ai/schedule.js with three-tier sourcing
+
+Update generatePlantSchedule to accept an optional correctionContext parameter
+and to gather verified plant data before calling Claude:
+
+```javascript
+const { gatherVerifiedPlantData } = require('./plantLookup');
+
+async function generatePlantSchedule(plantData, climateProfile, locationType, correctionContext = null) {
+
+  // Gather verified plant data from Perenual + Trefle in parallel
+  const verifiedData = await gatherVerifiedPlantData(
+    plantData.scientific_name,
+    plantData.common_name
+  );
+
+  // Build context sections
+  const tagContext = buildTagContext(plantData);
+  const perenualContext = buildPerenualContext(verifiedData.perenual);
+  const trefleContext = buildTrefleContext(verifiedData.trefle);
+  const climateContext = buildClimateContext(climateProfile, locationType);
+  const dataSourceSummary = buildDataSourceSummary(verifiedData, plantData);
+
+  const systemPrompt = `You are a master horticulturalist creating precise,
+personalised plant care schedules. You have verified data from multiple sources.
+
+DATA AUTHORITY HIERARCHY — follow strictly:
+1. TAG DATA — highest authority. Grower-written, cultivar-specific. Use exactly.
+2. PERENUAL DATA — verified species-level care benchmarks. Use as baseline.
+3. TREFLE DATA — verified botanical facts. Hard constraints — never contradict.
+4. CLIMATE DATA — government-verified. Use to adapt schedules seasonally.
+5. YOUR KNOWLEDGE — fills gaps only. Label as "Sprout's interpretation".
+
+Return ONLY valid JSON. No markdown. No preamble.`;
+
+  const userPrompt = `Generate a complete care schedule.
+
+=== TIER 1: PLANT TAG DATA (highest authority) ===
+${tagContext}
+
+=== TIER 2: PERENUAL SPECIES CARE DATA ===
+${perenualContext}
+
+=== TIER 3: TREFLE BOTANICAL FACTS (hard biological constraints) ===
+${trefleContext}
+
+=== TIER 4: CLIMATE AND LOCATION (government-verified) ===
+${climateContext}
+
+=== DATA SOURCE STATUS ===
+${dataSourceSummary}
+
+${correctionContext || ''}
+
+Return this JSON structure:
+{
+  "schedule_summary": "2-3 sentences. Mention cultivar and city. Be specific.",
+  "data_confidence": {
+    "overall": "high/medium/low",
+    "tag_data_used": boolean,
+    "perenual_data_used": boolean,
+    "trefle_data_used": boolean,
+    "claude_knowledge_gaps": ["areas where verified data was unavailable"]
+  },
+  "watering": {
+    "spring_frequency_days": number,
+    "summer_frequency_days": number,
+    "fall_frequency_days": number,
+    "winter_frequency_days": number or null,
+    "technique": "specific technique — where, how deep, what to check",
+    "seasonal_notes": "climate-specific adjustments",
+    "data_source": "tag/perenual/trefle/claude",
+    "confidence": "high/medium/low"
+  },
+  "fertilizer": {
+    "schedule": [{
+      "phase": "phase name",
+      "months_start": "MM",
+      "months_end": "MM",
+      "product_type": "specific product",
+      "npk": "N-P-K ratio e.g. 10-10-10 or null",
+      "amount_per_plant": "specific amount e.g. 30g or null",
+      "frequency": "how often",
+      "application_method": "exactly how to apply",
+      "rationale": "one sentence why",
+      "data_source": "tag/perenual/claude"
+    }],
+    "organic_alternatives": ["specific alternatives"],
+    "stop_date": "MM-DD — when to stop before first frost",
+    "climate_note": "zone-specific timing note",
+    "signs_overfeeding": "specific visual signs",
+    "signs_underfeeding": "specific visual signs",
+    "data_source": "tag/perenual/claude"
+  },
+  "pruning": [{
+    "task": "specific task name",
+    "timing_months": ["MM"],
+    "technique": "exactly how — tools, where to cut, how much",
+    "rationale": "why at this time",
+    "climate_consideration": "Zone-specific timing notes",
+    "data_source": "tag/perenual/claude"
+  }],
+  "seasonal_tasks": [{
+    "task": "specific task",
+    "month": "MM",
+    "description": "what to do and why",
+    "priority": "critical/high/medium/low",
+    "outdoor_only": boolean,
+    "frost_related": boolean,
+    "data_source": "tag/perenual/climate/claude",
+    "icon_type": "water/feed/prune/harvest/protect/plant/inspect/photo"
+  }],
+  "seasonal_summary": {
+    "spring": "2 sentences",
+    "summer": "2 sentences",
+    "fall": "2 sentences",
+    "winter": "1-2 sentences or null"
+  },
+  "survival_risks": [{
+    "risk": "risk name",
+    "description": "what could damage this plant",
+    "mitigation": "exactly what to do",
+    "severity": "critical/high/medium/low",
+    "data_source": "trefle/climate/tag/claude"
+  }],
+  "frost_sensitive": boolean,
+  "frost_action": "specific action before first frost or null",
+  "safe_planting_date": "MM-DD from climate profile",
+  "harvest_guidance": "for edibles — when and how. Sensory indicators. Null for non-edibles.",
+  "photo_milestones": [{
+    "milestone": "e.g. First flowers",
+    "expected_timing": "approximate timing",
+    "what_to_photograph": "what to look for"
+  }],
+  "cultivar_notes": "specific notes about this cultivar vs the species, or null",
+  "source_transparency": {
+    "tag_contributions": "what came from the tag",
+    "perenual_contributions": "what came from Perenual",
+    "trefle_contributions": "what came from Trefle",
+    "climate_contributions": "what came from climate data",
+    "claude_contributions": "what required Claude to fill gaps"
+  }
+}`;
+
+  const response = await client.messages.create({
+    model: 'claude-sonnet-4-20250514',
+    max_tokens: 3000,
+    system: systemPrompt,
+    messages: [{ role: 'user', content: userPrompt }]
+  });
+
+  const rawText = response.content.filter(b => b.type === 'text').map(b => b.text).join('');
+  const clean = rawText.replace(/```json|```/g, '').trim();
+  const schedule = JSON.parse(clean);
+
+  schedule._verified_sources = {
+    perenual: verifiedData.perenual,
+    trefle: verifiedData.trefle,
+    sources_available: verifiedData.sources_available
+  };
+
+  return schedule;
+}
+
+// Context builders — include all of these:
+
+function buildTagContext(plant) {
+  if (!plant) return 'No tag data available.';
+  const lines = [];
+  if (plant.common_name) lines.push(`Common name: ${plant.common_name}`);
+  if (plant.scientific_name) lines.push(`Scientific name: ${plant.scientific_name}`);
+  if (plant.cultivar_name) lines.push(`Cultivar: ${plant.cultivar_name}`);
+  if (plant.plant_type) lines.push(`Type: ${plant.plant_type}`);
+  if (plant.sun_requirements) lines.push(`Sun (from tag): ${plant.sun_requirements}`);
+  if (plant.water_needs) lines.push(`Water (from tag): ${plant.water_needs}`);
+  if (plant.mature_height) lines.push(`Height (from tag): ${plant.mature_height}`);
+  if (plant.bloom_time) lines.push(`Bloom time (from tag): ${plant.bloom_time}`);
+  if (plant.special_features) lines.push(`Features: ${plant.special_features}`);
+  if (plant.fertilizer_on_tag) lines.push(`Fertilizer (FROM TAG — use exactly): ${plant.fertilizer_on_tag}`);
+  if (plant.soil_notes) lines.push(`Soil (FROM TAG — use exactly): ${plant.soil_notes}`);
+  if (plant.grower_notes) lines.push(`Grower notes (HIGHEST PRIORITY): ${plant.grower_notes}`);
+  if (plant.all_other_text) lines.push(`Other tag text: ${plant.all_other_text}`);
+  return lines.length > 0 ? lines.join('\n') : 'Plant added by name — no tag scanned.';
+}
+
+function buildPerenualContext(p) {
+  if (!p) return 'Perenual data unavailable.';
+  const lines = [`Perenual match: ${p.matched_scientific_name}`];
+  if (p.watering) lines.push(`Watering category: ${p.watering}`);
+  if (p.watering_general_benchmark?.value) lines.push(`Watering benchmark: every ${p.watering_general_benchmark.value} ${p.watering_general_benchmark.unit}`);
+  if (p.sunlight?.length) lines.push(`Sunlight: ${p.sunlight.join(', ')}`);
+  if (p.pruning_month?.length) lines.push(`Pruning months: ${p.pruning_month.join(', ')}`);
+  if (p.growth_rate) lines.push(`Growth rate: ${p.growth_rate}`);
+  if (p.flowering_season) lines.push(`Flowering season: ${p.flowering_season}`);
+  if (p.harvest_season) lines.push(`Harvest season: ${p.harvest_season}`);
+  if (p.hardiness?.min && p.hardiness?.max) lines.push(`USDA hardiness: Zone ${p.hardiness.min} to ${p.hardiness.max}`);
+  if (p.cycle) lines.push(`Plant cycle: ${p.cycle}`);
+  if (p.poisonous_to_humans) lines.push(`WARNING: poisonous to humans`);
+  if (p.poisonous_to_pets) lines.push(`WARNING: poisonous to pets`);
+  return lines.join('\n');
+}
+
+function buildTrefleContext(t) {
+  if (!t) return 'Trefle data unavailable.';
+  const lines = [`Trefle match: ${t.scientific_name}`];
+  if (t.minimum_temperature_degC !== null) lines.push(`CRITICAL — Min survival temp: ${t.minimum_temperature_degC}°C`);
+  if (t.light_requirement !== null) lines.push(`Light: ${t.light_requirement}/10`);
+  if (t.soil_humidity !== null) lines.push(`Soil humidity pref: ${t.soil_humidity}/10`);
+  if (t.drought_tolerance) lines.push(`Drought tolerance: ${t.drought_tolerance}`);
+  if (t.ph_minimum !== null) lines.push(`pH range: ${t.ph_minimum}–${t.ph_maximum}`);
+  if (t.growth_rate) lines.push(`Growth rate: ${t.growth_rate}`);
+  if (t.duration?.length) lines.push(`Lifespan: ${t.duration.join(', ')}`);
+  if (t.edible) lines.push(`Edible: yes — parts: ${t.edible_part?.join(', ') || 'unspecified'}`);
+  return lines.join('\n');
+}
+
+function buildClimateContext(profile, locationType) {
+  return [
+    `Location type: ${locationType}`,
+    `City: ${profile.city}, ${profile.province}`,
+    `Hardiness zone: ${profile.zone_display}`,
+    `Last spring frost (avg): ${profile.last_frost_avg}`,
+    `Safe planting date: ${profile.last_frost_safe}`,
+    `First fall frost: ${profile.first_frost_avg}`,
+    `Growing season: ${profile.growing_season_days} days`,
+    `Climate: ${profile.climate_type} (${profile.koppen})`,
+    `Summer avg high: ${profile.summer_high_avg_c}°C`,
+    `Winter avg low: ${profile.winter_low_avg_c}°C`
+  ].join('\n');
+}
+
+function buildDataSourceSummary(verifiedData, plant) {
+  return [
+    `Tag data: ${plant.common_name ? 'YES — tag scanned' : 'NO — name search only'}`,
+    `Perenual: ${verifiedData.perenual ? 'YES — ' + verifiedData.perenual.matched_scientific_name : 'NO'}`,
+    `Trefle: ${verifiedData.trefle ? 'YES — ' + verifiedData.trefle.scientific_name : 'NO'}`,
+    `Climate: YES — NRC zone + ERA5 frost dates`
+  ].join('\n');
+}
+
+module.exports = { generatePlantSchedule };
+```
+
+---
+
+# SECTION 3 — QUALITY ASSURANCE ENGINE
+## Three-layer validation that runs on every schedule before Bailey sees it
+
+### Step 3A — Create /server/utils/validateSchedule.js
+
+```javascript
+function validateScheduleSchema(schedule) {
+  const errors = [];
+  const warnings = [];
+
+  // Required fields
+  const required = [
+    'schedule_summary', 'watering', 'watering.spring_frequency_days',
+    'watering.summer_frequency_days', 'watering.fall_frequency_days',
+    'watering.technique', 'fertilizer', 'fertilizer.schedule',
+    'seasonal_tasks', 'frost_sensitive', 'data_confidence'
+  ];
+  for (const field of required) {
+    if (getVal(schedule, field) === undefined || getVal(schedule, field) === null) {
+      errors.push(`Missing required field: ${field}`);
+    }
+  }
+
+  // Numeric ranges
+  const ranges = {
+    'watering.spring_frequency_days': [1, 30],
+    'watering.summer_frequency_days': [1, 21],
+    'watering.fall_frequency_days': [1, 30],
+  };
+  for (const [field, [min, max]] of Object.entries(ranges)) {
+    const v = getVal(schedule, field);
+    if (v !== null && v !== undefined) {
+      if (typeof v !== 'number') errors.push(`${field} must be a number`);
+      else if (v < min || v > max) errors.push(`${field} value ${v} outside range [${min}, ${max}]`);
+    }
+  }
+
+  // NPK format check
+  for (const [i, phase] of (schedule.fertilizer?.schedule || []).entries()) {
+    if (phase.npk && phase.npk !== null) {
+      if (!/^\d+\s*-\s*\d+\s*-\s*\d+$/.test(phase.npk.trim())) {
+        errors.push(`fertilizer.schedule[${i}].npk "${phase.npk}" not in N-P-K format`);
+      }
+    }
+    if (!phase.phase) errors.push(`fertilizer.schedule[${i}] missing phase name`);
+    if (!phase.months_start) errors.push(`fertilizer.schedule[${i}] missing months_start`);
+    if (!phase.months_end) errors.push(`fertilizer.schedule[${i}] missing months_end`);
+  }
+
+  // Seasonal tasks
+  for (const [i, task] of (schedule.seasonal_tasks || []).entries()) {
+    if (!task.task) errors.push(`seasonal_tasks[${i}] missing task`);
+    if (!task.month) errors.push(`seasonal_tasks[${i}] missing month`);
+  }
+
+  return { valid: errors.length === 0, errors, warnings, layer: 'schema' };
+}
+
+function getVal(obj, path) {
+  return path.split('.').reduce((o, k) => o != null ? o[k] : undefined, obj);
+}
+
+module.exports = { validateScheduleSchema };
+```
+
+### Step 3B — Create /server/utils/horticulturalGuardrails.js
+
+```javascript
+function validateHorticulturalGuardrails(schedule, plantData, climateProfile, locationType) {
+  const criticalErrors = [];
+  const warnings = [];
+
+  const isOutdoor = ['outdoor', 'raised_bed', 'container'].includes(locationType);
+  const isIndoor = locationType === 'indoor';
+  const firstFrostMonth = parseInt(climateProfile?.first_frost_avg?.split('-')[0] || '10');
+  const safePlantMonth = parseInt(climateProfile?.last_frost_safe?.split('-')[0] || '5');
+  const winterLow = climateProfile?.winter_low_avg_c || -15;
+  const minSurvivalTemp = schedule._verified_sources?.trefle?.minimum_temperature_degC;
+
+  const plantType = plantData?.plant_type;
+  const isAnnual = plantType === 'annual' ||
+    schedule._verified_sources?.trefle?.duration?.includes('Annual') ||
+    schedule._verified_sources?.perenual?.cycle === 'Annual';
+
+  // CRITICAL: Annual outdoor plant must not have winter watering
+  if (isOutdoor && isAnnual && schedule.watering?.winter_frequency_days > 0) {
+    criticalErrors.push({ rule: 'ANNUAL_WINTER_WATERING',
+      message: 'Annual outdoor plants do not need winter watering — they are not alive.' });
+  }
+
+  // CRITICAL: Summer watering out of range
+  const sw = schedule.watering?.summer_frequency_days;
+  if (sw !== null && sw !== undefined) {
+    if (sw < 1) criticalErrors.push({ rule: 'WATERING_TOO_FREQUENT',
+      message: `Summer watering of ${sw} days is not possible. Minimum is 1 day.` });
+    if (isOutdoor && sw > 21) criticalErrors.push({ rule: 'WATERING_TOO_INFREQUENT',
+      message: `Summer watering every ${sw} days is too infrequent for outdoor plants.` });
+  }
+
+  // CRITICAL: Frost-sensitive outdoor plant must have frost_action
+  if (isOutdoor && schedule.frost_sensitive && !schedule.frost_action) {
+    criticalErrors.push({ rule: 'MISSING_FROST_ACTION',
+      message: 'Frost-sensitive outdoor plant has no frost_action specified.' });
+  }
+
+  // CRITICAL: Plant with min survival temp above winter low must have survival risk
+  if (minSurvivalTemp !== null && minSurvivalTemp !== undefined && isOutdoor) {
+    if (winterLow < minSurvivalTemp) {
+      const hasColdRisk = (schedule.survival_risks || []).some(r =>
+        r.risk?.toLowerCase().match(/winter|cold|frost|temperature/)
+      );
+      if (!hasColdRisk) criticalErrors.push({ rule: 'MISSING_COLD_SURVIVAL_RISK',
+        message: `Min survival ${minSurvivalTemp}°C but winter low ${winterLow}°C. Cold survival risk required.` });
+    }
+  }
+
+  // CRITICAL: Fertilizer stop date must be before first frost
+  if (schedule.fertilizer?.stop_date) {
+    const stopMonth = parseInt(schedule.fertilizer.stop_date.split('-')[0]);
+    if (stopMonth > firstFrostMonth) criticalErrors.push({ rule: 'FERTILIZER_AFTER_FROST',
+      message: `Fertilizer stop date month ${stopMonth} is after first frost month ${firstFrostMonth}.` });
+  }
+
+  // CRITICAL: Safe planting date must not be before climate safe date
+  if (schedule.frost_sensitive && schedule.safe_planting_date) {
+    const scheduledMonth = parseInt(schedule.safe_planting_date.split('-')[0]);
+    if (scheduledMonth < safePlantMonth) criticalErrors.push({ rule: 'PLANTING_BEFORE_SAFE_DATE',
+      message: `Safe planting date month ${scheduledMonth} is before climate safe date month ${safePlantMonth}.` });
+  }
+
+  // WARNING: Edible plant missing harvest guidance
+  const isEdible = ['vegetable','fruit','herb'].includes(plantType) ||
+    schedule._verified_sources?.trefle?.edible === true;
+  if (isEdible && !schedule.harvest_guidance) {
+    warnings.push({ rule: 'MISSING_HARVEST_GUIDANCE',
+      message: 'Edible plant has no harvest_guidance.' });
+  }
+
+  // WARNING: Schedule summary doesn't mention city
+  if (schedule.schedule_summary && climateProfile.city &&
+      !schedule.schedule_summary.includes(climateProfile.city)) {
+    warnings.push({ rule: 'SCHEDULE_NOT_LOCALISED',
+      message: 'Schedule summary does not mention the user\'s city — may be generic.' });
+  }
+
+  return { valid: criticalErrors.length === 0, critical_errors: criticalErrors, warnings, layer: 'horticultural' };
+}
+
+module.exports = { validateHorticulturalGuardrails };
+```
+
+### Step 3C — Create /server/utils/consistencyCheck.js
+
+```javascript
+function checkConsistency(schedule, plantData, verifiedSources) {
+  const conflicts = [];
+  const confirmations = [];
+  const perenual = verifiedSources?.perenual;
+  const trefle = verifiedSources?.trefle;
+
+  // Check watering vs Perenual benchmark
+  if (perenual?.watering_general_benchmark?.value) {
+    const parts = perenual.watering_general_benchmark.value.split('-').map(Number);
+    const benchmarkAvg = parts.reduce((a, b) => a + b, 0) / parts.length;
+    const scheduleSummer = schedule.watering?.summer_frequency_days;
+    if (scheduleSummer && Math.abs(scheduleSummer - benchmarkAvg) > benchmarkAvg * 0.8) {
+      conflicts.push({ type: 'WATERING_DEVIATION', severity: 'warning',
+        message: `Perenual benchmark: ${perenual.watering_general_benchmark.value} days. Schedule: ${scheduleSummer} days. Significant deviation.` });
+    } else if (scheduleSummer) {
+      confirmations.push(`Watering (${scheduleSummer}d) consistent with Perenual (${perenual.watering_general_benchmark.value}d)`);
+    }
+  }
+
+  // Check watering vs tag water_needs
+  if (plantData?.water_needs) {
+    const ranges = { low: [7,30], medium: [3,10], high: [1,4] };
+    const range = ranges[plantData.water_needs];
+    const sw = schedule.watering?.summer_frequency_days;
+    if (range && sw && (sw < range[0] || sw > range[1])) {
+      conflicts.push({ type: 'WATER_NEEDS_MISMATCH', severity: 'warning',
+        message: `Tag says "${plantData.water_needs}" (expected ${range[0]}–${range[1]}d) but schedule says ${sw}d in summer.` });
+    }
+  }
+
+  // Check frost sensitivity vs Trefle min temp
+  if (trefle?.minimum_temperature_degC !== null && trefle?.minimum_temperature_degC !== undefined) {
+    const minTemp = trefle.minimum_temperature_degC;
+    if (minTemp <= -10 && schedule.frost_sensitive) {
+      conflicts.push({ type: 'FROST_SENSITIVITY_CONFLICT', severity: 'warning',
+        message: `Trefle: survives to ${minTemp}°C (frost-hardy) but schedule marks frost_sensitive. Verify for this cultivar.` });
+    } else if (minTemp > -5 && !schedule.frost_sensitive) {
+      conflicts.push({ type: 'FROST_SENSITIVITY_MISSING', severity: 'critical',
+        message: `Trefle: minimum survival ${minTemp}°C but not marked frost_sensitive. Could kill Bailey's plant.` });
+    } else {
+      confirmations.push(`Frost sensitivity consistent with Trefle min temp (${minTemp}°C)`);
+    }
+  }
+
+  // Check hardiness zone vs Perenual
+  if (perenual?.hardiness?.min && perenual?.hardiness?.max) {
+    const userZone = parseInt(schedule._climate?.zone_display || '6');
+    const minZone = parseInt(perenual.hardiness.min);
+    const maxZone = parseInt(perenual.hardiness.max);
+    if (userZone < minZone || userZone > maxZone) {
+      conflicts.push({ type: 'HARDINESS_ZONE_OUT_OF_RANGE', severity: 'critical',
+        message: `Perenual: hardy in Zones ${minZone}-${maxZone} but user is Zone ${userZone}. survival_risks must address this.` });
+    } else {
+      confirmations.push(`Zone ${userZone} within Perenual range (${minZone}-${maxZone})`);
+    }
+  }
+
+  const criticalConflicts = conflicts.filter(c => c.severity === 'critical');
+  return {
+    consistent: criticalConflicts.length === 0,
+    critical_conflicts: criticalConflicts,
+    warning_conflicts: conflicts.filter(c => c.severity !== 'critical'),
+    confirmations,
+    layer: 'consistency'
+  };
+}
+
+module.exports = { checkConsistency };
+```
+
+### Step 3D — Create /server/utils/qaLogger.js
+
+```javascript
+async function logScheduleQA(data) {
+  try {
+    await db.run(
+      `INSERT INTO schedule_qa_log (plant_name, location, attempt_number,
+       qa_passed, schema_errors, guardrail_errors, consistency_conflicts,
+       warning_count, schedule_summary, logged_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, datetime('now'))`,
+      [
+        data.plant_name, data.location, data.attempt,
+        data.result.passed ? 1 : 0,
+        JSON.stringify(data.result.schema?.errors || []),
+        JSON.stringify(data.result.guardrails?.critical_errors || []),
+        JSON.stringify(data.result.consistency?.critical_conflicts || []),
+        (data.result.schema?.warnings?.length || 0) +
+        (data.result.guardrails?.warnings?.length || 0) +
+        (data.result.consistency?.warning_conflicts?.length || 0),
+        data.schedule_summary
+      ]
+    );
+  } catch (err) {
+    console.error('QA log write failed:', err.message);
+  }
+}
+module.exports = { logScheduleQA };
+```
+
+### Step 3E — Create /server/ai/scheduleWithQA.js
+
+```javascript
+const { generatePlantSchedule } = require('./schedule');
+const { validateScheduleSchema } = require('../utils/validateSchedule');
+const { validateHorticulturalGuardrails } = require('../utils/horticulturalGuardrails');
+const { checkConsistency } = require('../utils/consistencyCheck');
+const { logScheduleQA } = require('../utils/qaLogger');
+
+const MAX_RETRIES = 2;
+
+async function generateValidatedSchedule(plantData, climateProfile, locationType) {
+  let lastResult = null;
+  let lastSchedule = null;
+
+  for (let attempt = 1; attempt <= MAX_RETRIES + 1; attempt++) {
+    const correctionContext = attempt > 1 && lastResult
+      ? buildCorrectionContext(lastResult) : null;
+
+    try {
+      lastSchedule = await generatePlantSchedule(plantData, climateProfile, locationType, correctionContext);
+    } catch (err) {
+      if (attempt > MAX_RETRIES) throw err;
+      continue;
+    }
+
+    lastSchedule._climate = climateProfile;
+
+    const schemaResult = validateScheduleSchema(lastSchedule);
+    const guardrailResult = validateHorticulturalGuardrails(lastSchedule, plantData, climateProfile, locationType);
+    const consistencyResult = checkConsistency(lastSchedule, plantData, lastSchedule._verified_sources);
+
+    lastResult = {
+      attempt,
+      schema: schemaResult,
+      guardrails: guardrailResult,
+      consistency: consistencyResult,
+      passed: schemaResult.valid && guardrailResult.valid && consistencyResult.consistent
+    };
+
+    await logScheduleQA({
+      plant_name: plantData.common_name || plantData.scientific_name,
+      location: `${climateProfile.city}, ${climateProfile.province}`,
+      attempt, result: lastResult,
+      schedule_summary: lastSchedule.schedule_summary
+    });
+
+    if (lastResult.passed) {
+      lastSchedule._qa = {
+        passed: true, attempts: attempt,
+        warnings: [
+          ...(schemaResult.warnings || []),
+          ...(guardrailResult.warnings || []),
+          ...(consistencyResult.warning_conflicts || [])
+        ],
+        confirmations: consistencyResult.confirmations
+      };
+      return lastSchedule;
+    }
+
+    if (attempt > MAX_RETRIES) break;
+  }
+
+  // Degraded fallback
+  if (lastSchedule) {
+    lastSchedule._qa = { passed: false, attempts: MAX_RETRIES + 1, degraded: true };
+    lastSchedule.data_confidence.overall = 'low';
+  }
+  return lastSchedule;
+}
+
+function buildCorrectionContext(lastResult) {
+  const issues = [
+    ...(lastResult.schema?.errors || []).map(e => `SCHEMA ERROR: ${e}`),
+    ...(lastResult.guardrails?.critical_errors || []).map(e => `HORTICULTURAL ERROR (${e.rule}): ${e.message}`),
+    ...(lastResult.consistency?.critical_conflicts || []).map(e => `CONSISTENCY ERROR (${e.type}): ${e.message}`)
+  ];
+  if (!issues.length) return null;
+  return `\nIMPORTANT: Fix these errors from your previous response:\n${issues.map((e,i) => `${i+1}. ${e}`).join('\n')}\n`;
+}
+
+module.exports = { generateValidatedSchedule };
+```
+
+### Step 3F — Database migration for QA logging
+
+```sql
+CREATE TABLE IF NOT EXISTS schedule_qa_log (
+  id                    INTEGER PRIMARY KEY AUTOINCREMENT,
+  plant_name            TEXT,
+  location              TEXT,
+  attempt_number        INTEGER,
+  qa_passed             INTEGER DEFAULT 0,
+  schema_errors         TEXT,
+  guardrail_errors      TEXT,
+  consistency_conflicts TEXT,
+  warning_count         INTEGER DEFAULT 0,
+  schedule_summary      TEXT,
+  logged_at             DATETIME DEFAULT CURRENT_TIMESTAMP
+);
+CREATE INDEX IF NOT EXISTS idx_qa_log_passed ON schedule_qa_log(qa_passed, logged_at);
+```
+
+### Step 3G — Update /server/routes/plants.js to use validated schedule
+
+```javascript
+// Replace: const schedule = await generatePlantSchedule(...)
+// With:
+const { generateValidatedSchedule } = require('../ai/scheduleWithQA');
+const schedule = await generateValidatedSchedule(plantData, climate, locationType);
+```
+
+Add to response:
+```javascript
+res.json({
+  success: true, plant_id: plantId,
+  schedule_summary: schedule.schedule_summary,
+  data_confidence: schedule.data_confidence,
+  qa_passed: schedule._qa?.passed ?? true,
+  qa_degraded: schedule._qa?.degraded ?? false,
+  survival_risks: schedule.survival_risks
+});
+```
+
+### Step 3H — UI: source badges and confidence indicator
+
+Add a SourceBadge component that displays next to care instructions:
+- 🏷️ "From your tag" — bg `#e4ede5`, color `#1c3a28`
+- 🌿 "Plant database" — bg `#fdf2dc`, color `#7a4a10`
+- 🔬 "Botanical science" — bg `#ddf0f7`, color `#0c447c`
+- 📍 "Your Zone 6a climate" — bg `#eeedfe`, color `#3c3489`
+- 🧠 "Sprout's interpretation" — bg `#f5ede0`, color `#5a3a1a`
+
+Display below watering, fertilizer, and frost sections on plant profile.
+
+Confidence indicator below schedule summary:
+- qa_passed + overall high → "✓ Verified against 4 data sources" in sage
+- qa_passed + warnings → "✓ Verified · [N] notes to review" in sage
+- qa_degraded → amber callout: "⚠ Treat this schedule with care — some details couldn't be fully verified. Check anything critical with your local nursery."
+
+---
+
+# SECTION 4 — SHOPPING LIST FEATURE
+
+### Step 4A — Create /server/utils/shoppingList.js
+
+```javascript
+const SEASON_MONTHS = { spring:[3,4,5], summer:[6,7,8], fall:[9,10,11], winter:[12,1,2] };
+
+function getCurrentSeason() {
+  const m = new Date().getMonth() + 1;
+  for (const [s, months] of Object.entries(SEASON_MONTHS)) {
+    if (months.includes(m)) return s;
+  }
+  return 'spring';
+}
+
+function getNextSeason(current) {
+  return ['spring','summer','fall','winter'][(['spring','summer','fall','winter'].indexOf(current) + 1) % 4];
+}
+
+function monthToSeason(m) {
+  for (const [s, months] of Object.entries(SEASON_MONTHS)) {
+    if (months.includes(m)) return s;
+  }
+  return 'spring';
+}
+
+function generateShoppingList(plants, climateProfile) {
+  const currentSeason = getCurrentSeason();
+  const nextSeason = getNextSeason(currentSeason);
+  const currentMonth = new Date().getMonth() + 1;
+  const allNeeds = [];
+
+  for (const plant of plants) {
+    const schedule = plant.schedule;
+    if (!schedule) continue;
+    const plantName = plant.nickname || plant.common_name;
+
+    // Fertilizer needs
+    for (const phase of (schedule.fertilizer?.schedule || [])) {
+      const start = parseInt(phase.months_start);
+      const end = parseInt(phase.months_end);
+      const phaseSeason = monthToSeason(start);
+      const urgency = (start <= currentMonth && end >= currentMonth) ? 'now'
+        : (phaseSeason === currentSeason || phaseSeason === nextSeason) ? 'soon' : 'later';
+
+      allNeeds.push({
+        category: 'fertilizer',
+        product_type: phase.product_type || 'Fertilizer',
+        npk: phase.npk || null,
+        amount_per_plant: phase.amount_per_plant || null,
+        frequency: phase.frequency || null,
+        application_method: phase.application_method || null,
+        rationale: phase.rationale || null,
+        organic_alternatives: schedule.fertilizer?.organic_alternatives || [],
+        phase_name: phase.phase,
+        season: phaseSeason, urgency,
+        plant_id: plant.id, plant_name: plantName,
+        data_source: phase.data_source || 'claude'
+      });
+    }
+
+    // Frost protection
+    if (schedule.frost_sensitive && schedule.frost_action) {
+      const firstFrostMonth = parseInt(climateProfile?.first_frost_avg?.split('-')[0] || '10');
+      const monthsUntil = firstFrostMonth - currentMonth;
+      const frostUrgency = monthsUntil <= 1 ? 'now' : monthsUntil <= 2 ? 'soon' : 'later';
+      allNeeds.push({
+        category: 'protection',
+        product_type: 'Frost protection supplies',
+        npk: null, phase_name: 'Frost protection',
+        season: monthToSeason(firstFrostMonth),
+        urgency: frostUrgency,
+        plant_id: plant.id, plant_name: plantName,
+        data_source: 'climate'
+      });
+    }
+  }
+
+  const grouped = groupProducts(allNeeds);
+  grouped.sort((a, b) => {
+    const order = { now:0, soon:1, later:2 };
+    return order[a.urgency] - order[b.urgency] || a.product_type.localeCompare(b.product_type);
+  });
+
+  return {
+    current_season: currentSeason, next_season: nextSeason,
+    sections: {
+      buy_now: grouped.filter(i => i.urgency === 'now'),
+      buy_soon: grouped.filter(i => i.urgency === 'soon'),
+      plan_ahead: grouped.filter(i => i.urgency === 'later')
+    },
+    total_items: grouped.length,
+    generated_at: new Date().toISOString()
+  };
+}
+
+function groupProducts(needs) {
+  const groups = new Map();
+  for (const need of needs) {
+    const key = `${need.category}_${need.product_type.toLowerCase().trim()}_${need.npk || 'none'}_${need.urgency}`;
+    if (groups.has(key)) {
+      const g = groups.get(key);
+      if (!g.plants.find(p => p.plant_id === need.plant_id)) {
+        g.plants.push({ plant_id: need.plant_id, plant_name: need.plant_name,
+          use_for: need.phase_name, frequency: need.frequency, amount_per_plant: need.amount_per_plant });
+      }
+    } else {
+      groups.set(key, {
+        id: key, category: need.category, product_type: need.product_type,
+        npk: need.npk, urgency: need.urgency, season: need.season,
+        application_method: need.application_method || null,
+        rationale: need.rationale || null,
+        organic_alternatives: need.organic_alternatives || [],
+        data_source: need.data_source,
+        plants: [{ plant_id: need.plant_id, plant_name: need.plant_name,
+          use_for: need.phase_name, frequency: need.frequency, amount_per_plant: need.amount_per_plant }],
+        checked: false
+      });
+    }
+  }
+  return Array.from(groups.values());
+}
+
+module.exports = { generateShoppingList };
+```
+
+### Step 4B — Create /server/routes/shopping.js and register it
+
+```javascript
+router.get('/', authenticateToken, async (req, res) => {
+  try {
+    const plants = await db.all(
+      'SELECT id, common_name, nickname, schedule FROM plants WHERE user_id = ? ORDER BY added_at ASC',
+      [req.user.id]
+    );
+    if (!plants.length) return res.json({ shopping_list: null });
+
+    const plantsWithSchedules = plants.map(p => ({
+      ...p, schedule: p.schedule ? JSON.parse(p.schedule) : null
+    }));
+    const user = await db.get('SELECT climate_profile FROM users WHERE id = ?', [req.user.id]);
+    const climate = user?.climate_profile ? JSON.parse(user.climate_profile) : null;
+
+    const { generateShoppingList } = require('../utils/shoppingList');
+    const shoppingList = generateShoppingList(plantsWithSchedules, climate);
+    res.json({ shopping_list: shoppingList });
+  } catch (err) {
+    res.status(500).json({ error: 'Could not generate your shopping list right now.' });
+  }
+});
+
+router.patch('/check', authenticateToken, async (req, res) => {
+  const { item_id, checked } = req.body;
+  await db.run(
+    `INSERT INTO shopping_checks (user_id, item_id, checked, updated_at)
+     VALUES (?, ?, ?, datetime('now'))
+     ON CONFLICT(user_id, item_id) DO UPDATE SET checked = excluded.checked, updated_at = excluded.updated_at`,
+    [req.user.id, item_id, checked ? 1 : 0]
+  );
+  res.json({ success: true });
+});
+```
+
+Database migration:
+```sql
+CREATE TABLE IF NOT EXISTS shopping_checks (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  user_id INTEGER REFERENCES users(id) ON DELETE CASCADE,
+  item_id TEXT NOT NULL, checked INTEGER DEFAULT 0,
+  updated_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+  UNIQUE(user_id, item_id)
+);
+```
+
+Register in server/index.js:
+```javascript
+app.use('/api/shopping', require('./routes/shopping'));
+```
+
+### Step 4C — Shopping UI
+
+Add "Shopping" as a third tab inside the Garden screen sub-navigation
+alongside "My plants" and "Calendar".
+
+Shopping list screen layout:
+- Header: "Your garden list" Cormorant Garamond 500 22px + "Everything your garden needs this season" subtitle
+- Season context pill (forest bg): "🌿 [Season] · [City], [Province]"
+- "NEED THIS SEASON" section label — items shown at full opacity
+- "COMING UP" section label — items at 65% opacity, collapsed by default
+- Each item card: category icon (amber bg for fertilizer, sage for tools, water-light for protection) + product name + NPK badge if applicable + plant thumbnails showing which plants need it
+- Tap any card to expand: shows which plants use it, what for, how often, how much, how to apply, organic alternatives
+- Checkbox on right of each card — checked items get strikethrough + reduced opacity
+- "Share list" and "Clear checked" as text links at bottom
+
+---
+
+# SECTION 5 — GARDEN MAP FEATURE
+
+### Step 5A — Database migration
+
+```sql
+CREATE TABLE IF NOT EXISTS garden_zones (
+  id          INTEGER PRIMARY KEY AUTOINCREMENT,
+  user_id     INTEGER REFERENCES users(id) ON DELETE CASCADE,
+  name        TEXT NOT NULL,
+  canvas_type TEXT DEFAULT 'none',
+  photo_url   TEXT,
+  sketch_data TEXT,
+  facing_direction TEXT,
+  sort_order  INTEGER DEFAULT 0,
+  created_at  DATETIME DEFAULT CURRENT_TIMESTAMP
+);
+
+CREATE TABLE IF NOT EXISTS plant_positions (
+  id          INTEGER PRIMARY KEY AUTOINCREMENT,
+  plant_id    INTEGER REFERENCES plants(id) ON DELETE CASCADE,
+  zone_id     INTEGER REFERENCES garden_zones(id) ON DELETE CASCADE,
+  x_percent   REAL NOT NULL,
+  y_percent   REAL NOT NULL,
+  placed_at   DATETIME DEFAULT CURRENT_TIMESTAMP,
+  UNIQUE(plant_id, zone_id)
+);
+
+CREATE TABLE IF NOT EXISTS zone_assignments (
+  id        INTEGER PRIMARY KEY AUTOINCREMENT,
+  plant_id  INTEGER REFERENCES plants(id) ON DELETE CASCADE,
+  zone_id   INTEGER REFERENCES garden_zones(id) ON DELETE CASCADE,
+  UNIQUE(plant_id, zone_id)
+);
+```
+
+### Step 5B — Garden map routes /server/routes/gardenZones.js
+
+CRUD endpoints for zones and plant positions:
+- GET /api/zones — list user's zones
+- POST /api/zones — create zone { name, canvas_type, facing_direction }
+- PATCH /api/zones/:id — update zone (add photo_url or sketch_data)
+- DELETE /api/zones/:id — delete zone
+- POST /api/zones/:id/plants — place plant { plant_id, x_percent, y_percent }
+- PATCH /api/zones/:id/plants/:plantId — update position
+- DELETE /api/zones/:id/plants/:plantId — remove plant from zone
+
+### Step 5C — Garden tab UI rebuild
+
+Replace the existing Garden tab sub-navigation with:
+[Map] [List] [Calendar] [Shopping]
+
+Map is the default/first view when Garden tab is opened.
+
+Map screen layout:
+- Zone tab row at top: scrollable, one tab per zone + "+ Add zone" at end
+- Each zone tab shows: zone name + small canvas type indicator
+- Canvas area: fills remaining screen height
+
+When canvas_type is "photo" or "plan":
+  - Display the uploaded photo as the canvas background
+  - Plant icons overlaid at their x_percent, y_percent positions
+  - Each plant icon: 44px circle, display_photo_url as the image, 2.5px white border
+  - Health dot top-right: green (all good), amber (due today), red (overdue)
+  - Name label below icon: plant nickname in 10px DM Sans white on dark pill
+
+When canvas_type is "sketch":
+  - Render SVG canvas using sketch_data JSON
+  - Bed shapes rendered as SVG rect/ellipse elements in Sprout palette colours
+  - Plant icons overlaid same as photo canvas
+
+When canvas_type is "none":
+  - Show plant cards grouped by zone (list view for this zone)
+
+Edit mode (toggle via "Edit" button top right):
+  - Plant tray slides up from bottom: horizontal scroll of unplaced plants
+  - Placed plants show checkmark overlay in tray
+  - Long-press (300ms) on canvas plant icon to drag to new position
+  - Long-press on tray icon to drag onto canvas
+  - Tap placed icon when NOT in edit mode: opens task bottom sheet
+
+Task bottom sheet on plant tap:
+  - Plant name Cormorant Garamond 500 20px
+  - Today's tasks for this plant (max 2, with task type icon)
+  - "Nothing due today ✓" if no tasks
+  - "View full profile →" terracotta button
+
+Add zone flow:
+Step 1: "What do you call this area?" with name input + preset pills
+Step 2: Four input method options in a 2×2 grid:
+
+Option 1 — "Draw a simple map" (FIRST, largest card, slightly highlighted)
+  "Place bed shapes on a blank canvas. Works for any garden."
+  Good for: tree cover, new gardens, large properties.
+
+Option 2 — "Take a photo of this area"
+  "Good for raised beds, patios and containers you can photograph."
+  Small footnote: "Some users screenshot Google Maps satellite view if their garden is visible from above."
+
+Option 3 — "Upload a plan"
+  "Have a sketch or garden layout? Upload it as your canvas."
+
+Option 4 — "Just assign plants" (shown as text link, not card)
+  "Skip the map — just group your plants here by name."
+
+Step 3: "Which direction does this area face?"
+Four options: North / South / East / West / Mixed/Not sure
+This is asked for ALL zone types including sketch and photo.
+Store as facing_direction on the zone record.
+
+Sketch canvas (when "Draw a simple map" is chosen):
+- SVG canvas, neutral cream background with faint 20px grid
+- "+ Add bed" button opens shape picker:
+  "Raised bed or straight bed" (rectangle)
+  "Flower bed or island bed" (oval/circle)
+  "Border or path edge" (thin rectangle)
+  "Corner bed" (L-shape approximated as two rectangles)
+  Show illustrated previews of each shape, not just labels
+- Placed shape: drag to reposition, drag corner handles to resize
+- Label input appears after placement
+- Bed fill colour: sage, terracotta, forest (10% opacity), amber — no hex picker
+- Plant placement same as photo canvas
+
+Seasonal canvas appearance:
+The sketch canvas background colour changes with season from user's climate profile:
+Spring: #f5f0e4 (warm cream, slight green)
+Summer: #f4ede0 (standard cream, slightly richer)
+Autumn: #f5ead8 (warm amber-cream)
+Winter: #eff0f2 (cool, slightly muted)
+Bed shape fills shift proportionally.
+Annual plants at reduced opacity (0.4) in winter months.
+
+Completion animation:
+When the last plant is placed from the tray, all plant icons on the canvas
+perform a gentle bounce animation (CSS keyframe, scale 1→1.15→1, 400ms,
+staggered 50ms per icon). Tray copy updates to "Your garden is mapped 🌱"
+
+---
+
+# SECTION 6 — UI DESIGN SYSTEM UPDATES
+## All screens must use these design decisions consistently
+
+Typography:
+- Headings, greeting, section titles, plant names: Cormorant Garamond
+- All body, labels, nav, buttons, metadata: DM Sans
+- No system fonts, no Inter, no Roboto anywhere
+
+Colours (exact values, no deviation):
+--cream: #f4ede0  --forest: #1c3a28  --forest-2: #2a5438
+--forest-3: #3d7a52  --sage: #7a9e7e  --sage-light: #e4ede5
+--terracotta: #c0572a  --parchment: #faf6ef  --border: #e0d8cc
+--amber: #c97d1a  --amber-light: #fdf2dc  --water: #4a9ab5
+--water-light: #ddf0f7
+
+App wordmark in status bar on every screen:
+"🌿 Sprout" in Cormorant Garamond 600 15px forest letter-spacing 0.08em
+
+Home screen layout (in order, no other widgets):
+1. Sprout wordmark + status bar
+2. Eyebrow (date) + greeting (Cormorant Garamond first name)
+3. AI weekly summary (Cormorant Garamond italic 13px sage)
+4. Climate pill (Zone, City, growing days)
+5. Seasonal intelligence card (forest gradient, Claude-written)
+6. Garden snapshot grid (3 plant health cards with coloured dots)
+7. "To do today" task cards (max 3, clean, no text overflow)
+8. Week shape strip (visual bars, no numbers)
+No XP bars, no streak cards, no gamification on home screen.
+
+Garden snapshot health dots:
+Red dot = task overdue, Amber = due today, Green = all on track
+
+Task cards:
+White bg, 1px border, 16px radius. Category icon left (38px).
+Plant identifier DM Sans 500 11px sage uppercase. Task name 14px forest.
+Detail text: max 2 lines, overflow hidden, "More" tap to expand.
+Completion circle right: terracotta border, fills + checkmark on tap.
+
+Plant profile:
+Photo timeline scrollable row at top — tag photo, growth photos, "Add photo" slot
+Natural milestones replacing badges: "Planted in Paris, ON", "First flowers", "First harvest (coming)"
+Quick stats icons (3 grid): sun, water, lifecycle type
+Schedule summary italic Cormorant Garamond
+Season cards (Spring/Summer/Fall/Winter) replacing tabs
+Current season card: terracotta left border + "Active" pill
+Seasonal task chips inside each card
+
+Garden Memory tab (replaces any gamification tab):
+"On this day" memory card (forest gradient) with before/after plant photos
+Season progress bars per plant
+Coming up calendar items (narrative format, not task list)
+
+Settings:
+Garden stats at top: plants count, days growing, growing days (no streak)
+Location shows city + province + climate summary
+Sign out as standalone row below account card
+No Developer Testing section in production
+
+---
+
+# SECTION 7 — VERIFICATION CHECKLIST
+
+Run all of these after implementation:
+
+Location:
+- [ ] Paris, ON geocodes correctly — NOT Kentucky
+- [ ] Zone shown for Paris, ON is 6a (not 6b) from NRC API
+- [ ] Frost dates for Paris, ON show approximately May 1-5 last frost
+- [ ] Climate description mentions Paris and Ontario by name
+- [ ] City + province input shows success state with formattedAddress confirmation
+- [ ] Settings shows "Paris, Ontario" not a postal code
+
+Data accuracy:
+- [ ] Perenual returns data for Lavandula angustifolia (log to console)
+- [ ] Trefle returns data for Lavandula angustifolia (log to console)
+- [ ] Schedule for English Lavender mentions Hidcote Blue specifically
+- [ ] Schedule for Roma Tomato includes harvest_guidance
+- [ ] Source badges appear on plant profile (🏷️ 🌿 🔬 📍 🧠)
+- [ ] data_confidence indicator shows on plant profile
+
+QA engine:
+- [ ] Schema validation catches missing fields (test with deliberate omission)
+- [ ] Horticultural guardrails reject annual winter watering
+- [ ] Consistency check flags watering that deviates from Perenual benchmark
+- [ ] Retry logic fires on critical failure (check server logs)
+- [ ] QA log table populated after first plant added
+- [ ] Degraded schedule shows amber warning in UI
+
+Shopping list:
+- [ ] Tomato + poppy both need 10-10-10 → ONE grouped line item
+- [ ] Checked items persist across page refresh
+- [ ] "Coming up" section collapsed by default
+
+Garden map:
+- [ ] "Draw a simple map" is the FIRST option shown
+- [ ] No satellite screenshot as primary suggestion
+- [ ] Satellite tip only as small footnote under photo option
+- [ ] Zone creation asks facing direction for all zone types
+- [ ] Plant icons use real plant photos (display_photo_url)
+- [ ] Health dots show correct colour per plant
+- [ ] Long-press (300ms) required to initiate drag
+- [ ] Completion bounce animation fires when all plants placed
+- [ ] Seasonal canvas colour matches current season from climate profile

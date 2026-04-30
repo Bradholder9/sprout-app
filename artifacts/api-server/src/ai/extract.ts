@@ -3,12 +3,29 @@ import { anthropic } from "@workspace/integrations-anthropic-ai";
 export interface ExtractedPlantData {
   commonName: string | null;
   scientificName: string | null;
+  cultivarName: string | null;
   plantType: string | null;
   sunRequirements: string | null;
   waterNeeds: string | null;
-  matureHeightCm: number | null;
+  matureHeightCm: string | null;
+  matureSpread: string | null;
+  spacing: string | null;
+  hardinessZoneOnTag: string | null;
+  bloomTime: string | null;
+  bloomColour: string | null;
+  fruitingSeason: string | null;
+  daysToHarvest: string | null;
+  specialFeatures: string | null;
+  diseaseResistance: string | null;
+  fertilizerOnTag: string | null;
+  soilNotes: string | null;
+  plantingDepth: string | null;
+  plantingInstructions: string | null;
+  growerNotes: string | null;
+  allOtherText: string | null;
   careNotes: string | null;
   confidence: "high" | "medium" | "low";
+  unreadableFields: string[];
   needsFallback: boolean;
 }
 
@@ -33,34 +50,50 @@ export async function extractPlantTag(
           },
           {
             type: "text",
-            text: `Look at this plant tag image and return only valid JSON with no markdown:
+            text: `Extract everything from this plant tag image.
+Return this exact JSON — set any unreadable field to null, never guess:
 {
   "commonName": "string or null",
-  "scientificName": "string or null",
-  "plantType": "one of: annual, perennial, shrub, tree, vegetable, herb, fruit, houseplant, succulent, fern, other",
-  "sunRequirements": "one of: full_sun, partial_sun, full_shade",
-  "waterNeeds": "one of: low, medium, high",
-  "matureHeightCm": number or null,
-  "careNotes": "any specific notes from the tag as a string, or null",
-  "confidence": "one of: high, medium, low"
+  "scientificName": "full scientific name e.g. Lavandula angustifolia, or null",
+  "cultivarName": "variety name only e.g. Hidcote Blue — without species, or null",
+  "plantType": "annual/perennial/shrub/tree/vegetable/herb/fruit/houseplant/succulent/fern/grass/bulb/other",
+  "sunRequirements": "full_sun/partial_sun/full_shade or null",
+  "waterNeeds": "low/medium/high or null",
+  "matureHeightCm": "exact string as printed e.g. 30-60cm, or null",
+  "matureSpread": "exact string as printed, or null",
+  "spacing": "exact spacing instruction as printed, or null",
+  "hardinessZoneOnTag": "zone info if printed on tag, or null",
+  "bloomTime": "exact string as printed, or null",
+  "bloomColour": "string or null",
+  "fruitingSeason": "for edibles — harvest time as printed, or null",
+  "daysToHarvest": "for vegetables — days to harvest if printed, or null",
+  "specialFeatures": "bullet points or features from tag as a single string, or null",
+  "diseaseResistance": "any disease resistance claims, or null",
+  "fertilizerOnTag": "EXACT fertilizer instructions verbatim, or null",
+  "soilNotes": "EXACT soil instructions verbatim, or null",
+  "plantingDepth": "planting depth if printed, or null",
+  "plantingInstructions": "any planting instructions verbatim, or null",
+  "growerNotes": "any additional care tips verbatim, or null",
+  "allOtherText": "any remaining text not captured above, verbatim, or null",
+  "confidence": "high/medium/low",
+  "unreadableFields": ["array of field names that were partially visible but unreadable"]
 }
 
 Rules:
-- Extract commonName, scientificName, plantType, matureHeightCm and careNotes only from what is clearly printed on the tag.
-- For sunRequirements and waterNeeds: first check if they are shown on the tag (icons or text). If not shown, use your expert knowledge of the identified plant species to provide the correct value — never leave these null if you can identify the plant.
-- Only set sunRequirements or waterNeeds to null if you cannot identify the plant at all.
+- Extract all fields only from what is clearly printed on the tag.
+- For sunRequirements and waterNeeds: first check if they are shown on the tag. If not shown, use your expert knowledge of the identified plant species — never leave these null if you can identify the plant.
 - Set confidence to "high" if you clearly identified the plant, "medium" if you made a reasonable inference, "low" if very uncertain.`,
           },
         ],
       },
     ],
     system:
-      "You are a plant identification and care expert. Extract information from plant tag images and supplement with your botanical knowledge. For sun requirements and water needs specifically, always provide a value based on the plant species if you can identify it — these are well-established facts, not guesses. Return only valid JSON, no markdown.",
+      "You are a plant identification and care expert. Extract information from plant tag images and supplement with your botanical knowledge. For sun requirements and water needs, always provide a value based on the plant species if you can identify it. Return only valid JSON, no markdown.",
   });
 
   const text = message.content[0].type === "text" ? message.content[0].text : "";
   try {
-    const data = JSON.parse(text) as Omit<ExtractedPlantData, "needsFallback">;
+    const data = JSON.parse(text.replace(/```json|```/g, "").trim()) as Omit<ExtractedPlantData, "needsFallback">;
     const nullCount = [
       data.commonName,
       data.scientificName,
@@ -70,7 +103,7 @@ Rules:
     ].filter((v) => v === null).length;
 
     const needsFallback = data.confidence === "low" || nullCount >= 3;
-    return { ...data, needsFallback };
+    return { ...data, careNotes: data.growerNotes ?? data.allOtherText ?? null, needsFallback };
   } catch {
     throw new Error("Failed to parse tag extraction response");
   }

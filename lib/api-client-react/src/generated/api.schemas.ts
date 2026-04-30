@@ -88,11 +88,29 @@ export interface Plant {
   userId: number;
   commonName: string;
   scientificName?: string | null;
+  cultivarName?: string | null;
   nickname?: string | null;
   plantType?: string | null;
   locationType?: string | null;
   sunRequirements?: string | null;
   waterNeeds?: string | null;
+  careNotes?: string | null;
+  bloomTime?: string | null;
+  bloomColour?: string | null;
+  matureHeightCm?: string | null;
+  matureSpread?: string | null;
+  spacing?: string | null;
+  hardinessZoneOnTag?: string | null;
+  fruitingSeason?: string | null;
+  daysToHarvest?: string | null;
+  specialFeatures?: string | null;
+  diseaseResistance?: string | null;
+  fertilizerOnTag?: string | null;
+  soilNotes?: string | null;
+  plantingDepth?: string | null;
+  plantingInstructions?: string | null;
+  growerNotes?: string | null;
+  allOtherText?: string | null;
   schedule?: PlantSchedule;
   tagPhotoUrl?: string | null;
   plantPhotoUrl?: string | null;
@@ -105,6 +123,7 @@ export interface Plant {
 export interface CreatePlantBody {
   commonName: string;
   scientificName?: string;
+  cultivarName?: string;
   nickname?: string;
   plantType?: string;
   locationType?: string;
@@ -113,6 +132,23 @@ export interface CreatePlantBody {
   careNotes?: string;
   tagPhotoUrl?: string;
   plantPhotoUrl?: string;
+  bloomTime?: string;
+  bloomColour?: string;
+  matureHeightCm?: string;
+  matureSpread?: string;
+  spacing?: string;
+  hardinessZoneOnTag?: string;
+  fruitingSeason?: string;
+  daysToHarvest?: string;
+  specialFeatures?: string;
+  diseaseResistance?: string;
+  fertilizerOnTag?: string;
+  soilNotes?: string;
+  plantingDepth?: string;
+  plantingInstructions?: string;
+  growerNotes?: string;
+  allOtherText?: string;
+  unreadableFields?: string[];
 }
 
 export interface UpdatePlantBody {
@@ -180,13 +216,85 @@ export const ExtractedPlantDataConfidence = {
 export interface ExtractedPlantData {
   commonName?: string | null;
   scientificName?: string | null;
+  cultivarName?: string | null;
   plantType?: string | null;
   sunRequirements?: string | null;
   waterNeeds?: string | null;
-  matureHeightCm?: number | null;
+  matureHeightCm?: string | null;
+  matureSpread?: string | null;
+  spacing?: string | null;
+  hardinessZoneOnTag?: string | null;
+  bloomTime?: string | null;
+  bloomColour?: string | null;
+  fruitingSeason?: string | null;
+  daysToHarvest?: string | null;
+  specialFeatures?: string | null;
+  diseaseResistance?: string | null;
+  fertilizerOnTag?: string | null;
+  soilNotes?: string | null;
+  plantingDepth?: string | null;
+  plantingInstructions?: string | null;
+  growerNotes?: string | null;
+  allOtherText?: string | null;
   careNotes?: string | null;
   confidence: ExtractedPlantDataConfidence;
+  unreadableFields: string[];
   needsFallback: boolean;
+}
+
+export type ShoppingItemUrgency =
+  (typeof ShoppingItemUrgency)[keyof typeof ShoppingItemUrgency];
+
+export const ShoppingItemUrgency = {
+  now: "now",
+  soon: "soon",
+  later: "later",
+} as const;
+
+export type ShoppingItemPlantsItem = { [key: string]: unknown };
+
+export interface ShoppingItem {
+  id: string;
+  category: string;
+  product_type: string;
+  npk?: string | null;
+  urgency: ShoppingItemUrgency;
+  season: string;
+  application_method?: string | null;
+  rationale?: string | null;
+  organic_alternatives?: string[];
+  data_source?: string;
+  plants?: ShoppingItemPlantsItem[];
+  checked: boolean;
+}
+
+export type ShoppingListSections = {
+  buy_now?: ShoppingItem[];
+  buy_soon?: ShoppingItem[];
+  plan_ahead?: ShoppingItem[];
+};
+
+export interface ShoppingList {
+  current_season: string;
+  next_season: string;
+  sections: ShoppingListSections;
+  total_items: number;
+  generated_at: string;
+}
+
+export type GardenZonePositionsItem = { [key: string]: unknown };
+
+export interface GardenZone {
+  id: number;
+  userId: number;
+  name: string;
+  canvasType?: string | null;
+  photoUrl?: string | null;
+  sketchData?: string | null;
+  facingDirection?: string | null;
+  sortOrder?: number;
+  createdAt?: string;
+  positions?: GardenZonePositionsItem[];
 }
 
 export interface UploadPhotoBody {
@@ -225,3 +333,45 @@ export type ListTasksParams = {
 export type JoinWaitlist200 = {
   success: boolean;
 };
+
+export type GetShoppingList200 = {
+  shopping_list: ShoppingList | null;
+};
+
+export type ToggleShoppingItemBody = {
+  item_id: string;
+  checked: boolean;
+};
+
+export type ToggleShoppingItem200 = {
+  success: boolean;
+};
+
+export type CreateGardenZoneBody = {
+  name: string;
+  canvas_type?: string;
+  facing_direction?: string;
+};
+
+export type UpdateGardenZoneBody = {
+  name?: string;
+  canvas_type?: string;
+  photo_url?: string;
+  sketch_data?: string;
+  facing_direction?: string;
+};
+
+export type PlacePlantInZoneBody = {
+  plant_id: number;
+  x_percent: number;
+  y_percent: number;
+};
+
+export type PlacePlantInZone201 = { [key: string]: unknown };
+
+export type UpdatePlantPositionBody = {
+  x_percent: number;
+  y_percent: number;
+};
+
+export type UpdatePlantPosition200 = { [key: string]: unknown };

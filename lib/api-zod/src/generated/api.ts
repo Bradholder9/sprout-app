@@ -163,11 +163,29 @@ export const ListPlantsResponseItem = zod.object({
   userId: zod.number(),
   commonName: zod.string(),
   scientificName: zod.string().nullish(),
+  cultivarName: zod.string().nullish(),
   nickname: zod.string().nullish(),
   plantType: zod.string().nullish(),
   locationType: zod.string().nullish(),
   sunRequirements: zod.string().nullish(),
   waterNeeds: zod.string().nullish(),
+  careNotes: zod.string().nullish(),
+  bloomTime: zod.string().nullish(),
+  bloomColour: zod.string().nullish(),
+  matureHeightCm: zod.string().nullish(),
+  matureSpread: zod.string().nullish(),
+  spacing: zod.string().nullish(),
+  hardinessZoneOnTag: zod.string().nullish(),
+  fruitingSeason: zod.string().nullish(),
+  daysToHarvest: zod.string().nullish(),
+  specialFeatures: zod.string().nullish(),
+  diseaseResistance: zod.string().nullish(),
+  fertilizerOnTag: zod.string().nullish(),
+  soilNotes: zod.string().nullish(),
+  plantingDepth: zod.string().nullish(),
+  plantingInstructions: zod.string().nullish(),
+  growerNotes: zod.string().nullish(),
+  allOtherText: zod.string().nullish(),
   schedule: zod.record(zod.string(), zod.unknown()).nullish(),
   tagPhotoUrl: zod.string().nullish(),
   plantPhotoUrl: zod.string().nullish(),
@@ -201,6 +219,7 @@ export const ListPlantsResponse = zod.array(ListPlantsResponseItem);
 export const CreatePlantBody = zod.object({
   commonName: zod.string(),
   scientificName: zod.string().optional(),
+  cultivarName: zod.string().optional(),
   nickname: zod.string().optional(),
   plantType: zod.string().optional(),
   locationType: zod.string().optional(),
@@ -209,6 +228,23 @@ export const CreatePlantBody = zod.object({
   careNotes: zod.string().optional(),
   tagPhotoUrl: zod.string().optional(),
   plantPhotoUrl: zod.string().optional(),
+  bloomTime: zod.string().optional(),
+  bloomColour: zod.string().optional(),
+  matureHeightCm: zod.string().optional(),
+  matureSpread: zod.string().optional(),
+  spacing: zod.string().optional(),
+  hardinessZoneOnTag: zod.string().optional(),
+  fruitingSeason: zod.string().optional(),
+  daysToHarvest: zod.string().optional(),
+  specialFeatures: zod.string().optional(),
+  diseaseResistance: zod.string().optional(),
+  fertilizerOnTag: zod.string().optional(),
+  soilNotes: zod.string().optional(),
+  plantingDepth: zod.string().optional(),
+  plantingInstructions: zod.string().optional(),
+  growerNotes: zod.string().optional(),
+  allOtherText: zod.string().optional(),
+  unreadableFields: zod.array(zod.string()).optional(),
 });
 
 /**
@@ -223,11 +259,29 @@ export const GetPlantResponse = zod.object({
   userId: zod.number(),
   commonName: zod.string(),
   scientificName: zod.string().nullish(),
+  cultivarName: zod.string().nullish(),
   nickname: zod.string().nullish(),
   plantType: zod.string().nullish(),
   locationType: zod.string().nullish(),
   sunRequirements: zod.string().nullish(),
   waterNeeds: zod.string().nullish(),
+  careNotes: zod.string().nullish(),
+  bloomTime: zod.string().nullish(),
+  bloomColour: zod.string().nullish(),
+  matureHeightCm: zod.string().nullish(),
+  matureSpread: zod.string().nullish(),
+  spacing: zod.string().nullish(),
+  hardinessZoneOnTag: zod.string().nullish(),
+  fruitingSeason: zod.string().nullish(),
+  daysToHarvest: zod.string().nullish(),
+  specialFeatures: zod.string().nullish(),
+  diseaseResistance: zod.string().nullish(),
+  fertilizerOnTag: zod.string().nullish(),
+  soilNotes: zod.string().nullish(),
+  plantingDepth: zod.string().nullish(),
+  plantingInstructions: zod.string().nullish(),
+  growerNotes: zod.string().nullish(),
+  allOtherText: zod.string().nullish(),
   schedule: zod.record(zod.string(), zod.unknown()).nullish(),
   tagPhotoUrl: zod.string().nullish(),
   plantPhotoUrl: zod.string().nullish(),
@@ -278,11 +332,29 @@ export const UpdatePlantResponse = zod.object({
   userId: zod.number(),
   commonName: zod.string(),
   scientificName: zod.string().nullish(),
+  cultivarName: zod.string().nullish(),
   nickname: zod.string().nullish(),
   plantType: zod.string().nullish(),
   locationType: zod.string().nullish(),
   sunRequirements: zod.string().nullish(),
   waterNeeds: zod.string().nullish(),
+  careNotes: zod.string().nullish(),
+  bloomTime: zod.string().nullish(),
+  bloomColour: zod.string().nullish(),
+  matureHeightCm: zod.string().nullish(),
+  matureSpread: zod.string().nullish(),
+  spacing: zod.string().nullish(),
+  hardinessZoneOnTag: zod.string().nullish(),
+  fruitingSeason: zod.string().nullish(),
+  daysToHarvest: zod.string().nullish(),
+  specialFeatures: zod.string().nullish(),
+  diseaseResistance: zod.string().nullish(),
+  fertilizerOnTag: zod.string().nullish(),
+  soilNotes: zod.string().nullish(),
+  plantingDepth: zod.string().nullish(),
+  plantingInstructions: zod.string().nullish(),
+  growerNotes: zod.string().nullish(),
+  allOtherText: zod.string().nullish(),
   schedule: zod.record(zod.string(), zod.unknown()).nullish(),
   tagPhotoUrl: zod.string().nullish(),
   plantPhotoUrl: zod.string().nullish(),
@@ -328,11 +400,29 @@ export const GenerateScheduleResponse = zod.object({
   userId: zod.number(),
   commonName: zod.string(),
   scientificName: zod.string().nullish(),
+  cultivarName: zod.string().nullish(),
   nickname: zod.string().nullish(),
   plantType: zod.string().nullish(),
   locationType: zod.string().nullish(),
   sunRequirements: zod.string().nullish(),
   waterNeeds: zod.string().nullish(),
+  careNotes: zod.string().nullish(),
+  bloomTime: zod.string().nullish(),
+  bloomColour: zod.string().nullish(),
+  matureHeightCm: zod.string().nullish(),
+  matureSpread: zod.string().nullish(),
+  spacing: zod.string().nullish(),
+  hardinessZoneOnTag: zod.string().nullish(),
+  fruitingSeason: zod.string().nullish(),
+  daysToHarvest: zod.string().nullish(),
+  specialFeatures: zod.string().nullish(),
+  diseaseResistance: zod.string().nullish(),
+  fertilizerOnTag: zod.string().nullish(),
+  soilNotes: zod.string().nullish(),
+  plantingDepth: zod.string().nullish(),
+  plantingInstructions: zod.string().nullish(),
+  growerNotes: zod.string().nullish(),
+  allOtherText: zod.string().nullish(),
   schedule: zod.record(zod.string(), zod.unknown()).nullish(),
   tagPhotoUrl: zod.string().nullish(),
   plantPhotoUrl: zod.string().nullish(),
@@ -370,12 +460,29 @@ export const ExtractTagBody = zod.object({
 export const ExtractTagResponse = zod.object({
   commonName: zod.string().nullish(),
   scientificName: zod.string().nullish(),
+  cultivarName: zod.string().nullish(),
   plantType: zod.string().nullish(),
   sunRequirements: zod.string().nullish(),
   waterNeeds: zod.string().nullish(),
-  matureHeightCm: zod.number().nullish(),
+  matureHeightCm: zod.string().nullish(),
+  matureSpread: zod.string().nullish(),
+  spacing: zod.string().nullish(),
+  hardinessZoneOnTag: zod.string().nullish(),
+  bloomTime: zod.string().nullish(),
+  bloomColour: zod.string().nullish(),
+  fruitingSeason: zod.string().nullish(),
+  daysToHarvest: zod.string().nullish(),
+  specialFeatures: zod.string().nullish(),
+  diseaseResistance: zod.string().nullish(),
+  fertilizerOnTag: zod.string().nullish(),
+  soilNotes: zod.string().nullish(),
+  plantingDepth: zod.string().nullish(),
+  plantingInstructions: zod.string().nullish(),
+  growerNotes: zod.string().nullish(),
+  allOtherText: zod.string().nullish(),
   careNotes: zod.string().nullish(),
   confidence: zod.enum(["high", "medium", "low"]),
+  unreadableFields: zod.array(zod.string()),
   needsFallback: zod.boolean(),
 });
 
@@ -545,4 +652,192 @@ export const JoinWaitlistBody = zod.object({
 
 export const JoinWaitlistResponse = zod.object({
   success: zod.boolean(),
+});
+
+/**
+ * @summary Get consolidated shopping list for all plants
+ */
+export const GetShoppingListResponse = zod.object({
+  shopping_list: zod
+    .object({
+      current_season: zod.string(),
+      next_season: zod.string(),
+      sections: zod.object({
+        buy_now: zod
+          .array(
+            zod.object({
+              id: zod.string(),
+              category: zod.string(),
+              product_type: zod.string(),
+              npk: zod.string().nullish(),
+              urgency: zod.enum(["now", "soon", "later"]),
+              season: zod.string(),
+              application_method: zod.string().nullish(),
+              rationale: zod.string().nullish(),
+              organic_alternatives: zod.array(zod.string()).optional(),
+              data_source: zod.string().optional(),
+              plants: zod
+                .array(zod.record(zod.string(), zod.unknown()))
+                .optional(),
+              checked: zod.boolean(),
+            }),
+          )
+          .optional(),
+        buy_soon: zod
+          .array(
+            zod.object({
+              id: zod.string(),
+              category: zod.string(),
+              product_type: zod.string(),
+              npk: zod.string().nullish(),
+              urgency: zod.enum(["now", "soon", "later"]),
+              season: zod.string(),
+              application_method: zod.string().nullish(),
+              rationale: zod.string().nullish(),
+              organic_alternatives: zod.array(zod.string()).optional(),
+              data_source: zod.string().optional(),
+              plants: zod
+                .array(zod.record(zod.string(), zod.unknown()))
+                .optional(),
+              checked: zod.boolean(),
+            }),
+          )
+          .optional(),
+        plan_ahead: zod
+          .array(
+            zod.object({
+              id: zod.string(),
+              category: zod.string(),
+              product_type: zod.string(),
+              npk: zod.string().nullish(),
+              urgency: zod.enum(["now", "soon", "later"]),
+              season: zod.string(),
+              application_method: zod.string().nullish(),
+              rationale: zod.string().nullish(),
+              organic_alternatives: zod.array(zod.string()).optional(),
+              data_source: zod.string().optional(),
+              plants: zod
+                .array(zod.record(zod.string(), zod.unknown()))
+                .optional(),
+              checked: zod.boolean(),
+            }),
+          )
+          .optional(),
+      }),
+      total_items: zod.number(),
+      generated_at: zod.string(),
+    })
+    .nullable(),
+});
+
+/**
+ * @summary Check or uncheck a shopping list item
+ */
+export const ToggleShoppingItemBody = zod.object({
+  item_id: zod.string(),
+  checked: zod.boolean(),
+});
+
+export const ToggleShoppingItemResponse = zod.object({
+  success: zod.boolean(),
+});
+
+/**
+ * @summary List garden zones with plant positions
+ */
+export const GetGardenZonesResponseItem = zod.object({
+  id: zod.number(),
+  userId: zod.number(),
+  name: zod.string(),
+  canvasType: zod.string().nullish(),
+  photoUrl: zod.string().nullish(),
+  sketchData: zod.string().nullish(),
+  facingDirection: zod.string().nullish(),
+  sortOrder: zod.number().optional(),
+  createdAt: zod.string().optional(),
+  positions: zod.array(zod.record(zod.string(), zod.unknown())).optional(),
+});
+export const GetGardenZonesResponse = zod.array(GetGardenZonesResponseItem);
+
+/**
+ * @summary Create a new garden zone
+ */
+export const CreateGardenZoneBody = zod.object({
+  name: zod.string(),
+  canvas_type: zod.string().optional(),
+  facing_direction: zod.string().optional(),
+});
+
+/**
+ * @summary Update a garden zone
+ */
+export const UpdateGardenZoneParams = zod.object({
+  zoneId: zod.coerce.number(),
+});
+
+export const UpdateGardenZoneBody = zod.object({
+  name: zod.string().optional(),
+  canvas_type: zod.string().optional(),
+  photo_url: zod.string().optional(),
+  sketch_data: zod.string().optional(),
+  facing_direction: zod.string().optional(),
+});
+
+export const UpdateGardenZoneResponse = zod.object({
+  id: zod.number(),
+  userId: zod.number(),
+  name: zod.string(),
+  canvasType: zod.string().nullish(),
+  photoUrl: zod.string().nullish(),
+  sketchData: zod.string().nullish(),
+  facingDirection: zod.string().nullish(),
+  sortOrder: zod.number().optional(),
+  createdAt: zod.string().optional(),
+  positions: zod.array(zod.record(zod.string(), zod.unknown())).optional(),
+});
+
+/**
+ * @summary Delete a garden zone
+ */
+export const DeleteGardenZoneParams = zod.object({
+  zoneId: zod.coerce.number(),
+});
+
+/**
+ * @summary Place a plant at a position in a zone
+ */
+export const PlacePlantInZoneParams = zod.object({
+  zoneId: zod.coerce.number(),
+});
+
+export const PlacePlantInZoneBody = zod.object({
+  plant_id: zod.number(),
+  x_percent: zod.number(),
+  y_percent: zod.number(),
+});
+
+/**
+ * @summary Update plant position in a zone
+ */
+export const UpdatePlantPositionParams = zod.object({
+  zoneId: zod.coerce.number(),
+  plantId: zod.coerce.number(),
+});
+
+export const UpdatePlantPositionBody = zod.object({
+  x_percent: zod.number(),
+  y_percent: zod.number(),
+});
+
+export const UpdatePlantPositionResponse = zod.record(
+  zod.string(),
+  zod.unknown(),
+);
+
+/**
+ * @summary Remove plant from a zone
+ */
+export const RemovePlantFromZoneParams = zod.object({
+  zoneId: zod.coerce.number(),
+  plantId: zod.coerce.number(),
 });

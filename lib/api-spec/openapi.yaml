@@ -406,6 +406,260 @@ paths:
                 required:
                   - success
 
+  /shopping:
+    get:
+      operationId: getShoppingList
+      tags: [shopping]
+      summary: Get consolidated shopping list for all plants
+      security:
+        - BearerAuth: []
+      responses:
+        "200":
+          description: Shopping list
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  shopping_list:
+                    nullable: true
+                    allOf:
+                      - $ref: "#/components/schemas/ShoppingList"
+                required:
+                  - shopping_list
+
+  /shopping/check:
+    patch:
+      operationId: toggleShoppingItem
+      tags: [shopping]
+      summary: Check or uncheck a shopping list item
+      security:
+        - BearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                item_id:
+                  type: string
+                checked:
+                  type: boolean
+              required:
+                - item_id
+                - checked
+      responses:
+        "200":
+          description: Updated
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success:
+                    type: boolean
+                required:
+                  - success
+
+  /zones:
+    get:
+      operationId: getGardenZones
+      tags: [zones]
+      summary: List garden zones with plant positions
+      security:
+        - BearerAuth: []
+      responses:
+        "200":
+          description: List of zones
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: "#/components/schemas/GardenZone"
+    post:
+      operationId: createGardenZone
+      tags: [zones]
+      summary: Create a new garden zone
+      security:
+        - BearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                name:
+                  type: string
+                canvas_type:
+                  type: string
+                facing_direction:
+                  type: string
+              required:
+                - name
+      responses:
+        "201":
+          description: Created zone
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/GardenZone"
+
+  /zones/{zoneId}:
+    patch:
+      operationId: updateGardenZone
+      tags: [zones]
+      summary: Update a garden zone
+      security:
+        - BearerAuth: []
+      parameters:
+        - name: zoneId
+          in: path
+          required: true
+          schema:
+            type: integer
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                name:
+                  type: string
+                canvas_type:
+                  type: string
+                photo_url:
+                  type: string
+                sketch_data:
+                  type: string
+                facing_direction:
+                  type: string
+      responses:
+        "200":
+          description: Updated zone
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/GardenZone"
+    delete:
+      operationId: deleteGardenZone
+      tags: [zones]
+      summary: Delete a garden zone
+      security:
+        - BearerAuth: []
+      parameters:
+        - name: zoneId
+          in: path
+          required: true
+          schema:
+            type: integer
+      responses:
+        "204":
+          description: Deleted
+
+  /zones/{zoneId}/plants:
+    post:
+      operationId: placePlantInZone
+      tags: [zones]
+      summary: Place a plant at a position in a zone
+      security:
+        - BearerAuth: []
+      parameters:
+        - name: zoneId
+          in: path
+          required: true
+          schema:
+            type: integer
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                plant_id:
+                  type: integer
+                x_percent:
+                  type: number
+                y_percent:
+                  type: number
+              required:
+                - plant_id
+                - x_percent
+                - y_percent
+      responses:
+        "201":
+          description: Position created
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: true
+
+  /zones/{zoneId}/plants/{plantId}:
+    patch:
+      operationId: updatePlantPosition
+      tags: [zones]
+      summary: Update plant position in a zone
+      security:
+        - BearerAuth: []
+      parameters:
+        - name: zoneId
+          in: path
+          required: true
+          schema:
+            type: integer
+        - name: plantId
+          in: path
+          required: true
+          schema:
+            type: integer
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                x_percent:
+                  type: number
+                y_percent:
+                  type: number
+              required:
+                - x_percent
+                - y_percent
+      responses:
+        "200":
+          description: Updated position
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: true
+    delete:
+      operationId: removePlantFromZone
+      tags: [zones]
+      summary: Remove plant from a zone
+      security:
+        - BearerAuth: []
+      parameters:
+        - name: zoneId
+          in: path
+          required: true
+          schema:
+            type: integer
+        - name: plantId
+          in: path
+          required: true
+          schema:
+            type: integer
+      responses:
+        "204":
+          description: Removed
+
 components:
   securitySchemes:
     BearerAuth:
@@ -587,6 +841,9 @@ components:
         scientificName:
           type: string
           nullable: true
+        cultivarName:
+          type: string
+          nullable: true
         nickname:
           type: string
           nullable: true
@@ -600,6 +857,57 @@ components:
           type: string
           nullable: true
         waterNeeds:
+          type: string
+          nullable: true
+        careNotes:
+          type: string
+          nullable: true
+        bloomTime:
+          type: string
+          nullable: true
+        bloomColour:
+          type: string
+          nullable: true
+        matureHeightCm:
+          type: string
+          nullable: true
+        matureSpread:
+          type: string
+          nullable: true
+        spacing:
+          type: string
+          nullable: true
+        hardinessZoneOnTag:
+          type: string
+          nullable: true
+        fruitingSeason:
+          type: string
+          nullable: true
+        daysToHarvest:
+          type: string
+          nullable: true
+        specialFeatures:
+          type: string
+          nullable: true
+        diseaseResistance:
+          type: string
+          nullable: true
+        fertilizerOnTag:
+          type: string
+          nullable: true
+        soilNotes:
+          type: string
+          nullable: true
+        plantingDepth:
+          type: string
+          nullable: true
+        plantingInstructions:
+          type: string
+          nullable: true
+        growerNotes:
+          type: string
+          nullable: true
+        allOtherText:
           type: string
           nullable: true
         schedule:
@@ -637,6 +945,8 @@ components:
           type: string
         scientificName:
           type: string
+        cultivarName:
+          type: string
         nickname:
           type: string
         plantType:
@@ -653,6 +963,42 @@ components:
           type: string
         plantPhotoUrl:
           type: string
+        bloomTime:
+          type: string
+        bloomColour:
+          type: string
+        matureHeightCm:
+          type: string
+        matureSpread:
+          type: string
+        spacing:
+          type: string
+        hardinessZoneOnTag:
+          type: string
+        fruitingSeason:
+          type: string
+        daysToHarvest:
+          type: string
+        specialFeatures:
+          type: string
+        diseaseResistance:
+          type: string
+        fertilizerOnTag:
+          type: string
+        soilNotes:
+          type: string
+        plantingDepth:
+          type: string
+        plantingInstructions:
+          type: string
+        growerNotes:
+          type: string
+        allOtherText:
+          type: string
+        unreadableFields:
+          type: array
+          items:
+            type: string
       required:
         - commonName
 
@@ -825,6 +1171,9 @@ components:
         scientificName:
           type: string
           nullable: true
+        cultivarName:
+          type: string
+          nullable: true
         plantType:
           type: string
           nullable: true
@@ -835,7 +1184,52 @@ components:
           type: string
           nullable: true
         matureHeightCm:
-          type: number
+          type: string
+          nullable: true
+        matureSpread:
+          type: string
+          nullable: true
+        spacing:
+          type: string
+          nullable: true
+        hardinessZoneOnTag:
+          type: string
+          nullable: true
+        bloomTime:
+          type: string
+          nullable: true
+        bloomColour:
+          type: string
+          nullable: true
+        fruitingSeason:
+          type: string
+          nullable: true
+        daysToHarvest:
+          type: string
+          nullable: true
+        specialFeatures:
+          type: string
+          nullable: true
+        diseaseResistance:
+          type: string
+          nullable: true
+        fertilizerOnTag:
+          type: string
+          nullable: true
+        soilNotes:
+          type: string
+          nullable: true
+        plantingDepth:
+          type: string
+          nullable: true
+        plantingInstructions:
+          type: string
+          nullable: true
+        growerNotes:
+          type: string
+          nullable: true
+        allOtherText:
+          type: string
           nullable: true
         careNotes:
           type: string
@@ -843,11 +1237,128 @@ components:
         confidence:
           type: string
           enum: [high, medium, low]
+        unreadableFields:
+          type: array
+          items:
+            type: string
         needsFallback:
           type: boolean
       required:
         - confidence
         - needsFallback
+        - unreadableFields
+
+    ShoppingItem:
+      type: object
+      properties:
+        id:
+          type: string
+        category:
+          type: string
+        product_type:
+          type: string
+        npk:
+          type: string
+          nullable: true
+        urgency:
+          type: string
+          enum: [now, soon, later]
+        season:
+          type: string
+        application_method:
+          type: string
+          nullable: true
+        rationale:
+          type: string
+          nullable: true
+        organic_alternatives:
+          type: array
+          items:
+            type: string
+        data_source:
+          type: string
+        plants:
+          type: array
+          items:
+            type: object
+            additionalProperties: true
+        checked:
+          type: boolean
+      required:
+        - id
+        - category
+        - product_type
+        - urgency
+        - season
+        - checked
+
+    ShoppingList:
+      type: object
+      properties:
+        current_season:
+          type: string
+        next_season:
+          type: string
+        sections:
+          type: object
+          properties:
+            buy_now:
+              type: array
+              items:
+                $ref: "#/components/schemas/ShoppingItem"
+            buy_soon:
+              type: array
+              items:
+                $ref: "#/components/schemas/ShoppingItem"
+            plan_ahead:
+              type: array
+              items:
+                $ref: "#/components/schemas/ShoppingItem"
+        total_items:
+          type: integer
+        generated_at:
+          type: string
+      required:
+        - current_season
+        - next_season
+        - sections
+        - total_items
+        - generated_at
+
+    GardenZone:
+      type: object
+      properties:
+        id:
+          type: integer
+        userId:
+          type: integer
+        name:
+          type: string
+        canvasType:
+          type: string
+          nullable: true
+        photoUrl:
+          type: string
+          nullable: true
+        sketchData:
+          type: string
+          nullable: true
+        facingDirection:
+          type: string
+          nullable: true
+        sortOrder:
+          type: integer
+        createdAt:
+          type: string
+        positions:
+          type: array
+          items:
+            type: object
+            additionalProperties: true
+      required:
+        - id
+        - userId
+        - name
 
     UploadPhotoBody:
       type: object

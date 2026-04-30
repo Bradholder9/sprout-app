@@ -4,7 +4,7 @@ import { eq, and } from "drizzle-orm";
 import { PlantSchedule } from "../ai/schedule";
 import { ClimateProfile } from "../ai/climate";
 
-function getCurrentSeason(climateProfile?: ClimateProfile | null): string {
+function getCurrentSeason(_climateProfile?: ClimateProfile | null): string {
   const month = new Date().getMonth() + 1;
   if (month >= 3 && month <= 5) return "spring";
   if (month >= 6 && month <= 8) return "summer";
@@ -38,11 +38,12 @@ export async function generateTasksForPlant(
   const season = getCurrentSeason(climateProfile);
   const tasksToInsert: (typeof tasksTable.$inferInsert)[] = [];
 
+  // Watering tasks — use new field names (with fallback to legacy aliases)
   const wateringDays: Record<string, number> = {
-    spring: schedule.watering.spring_days,
-    summer: schedule.watering.summer_days,
-    fall: schedule.watering.fall_days,
-    winter: schedule.watering.winter_days,
+    spring: schedule.watering.spring_frequency_days ?? schedule.watering.spring_days ?? 7,
+    summer: schedule.watering.summer_frequency_days ?? schedule.watering.summer_days ?? 5,
+    fall: schedule.watering.fall_frequency_days ?? schedule.watering.fall_days ?? 7,
+    winter: schedule.watering.winter_frequency_days ?? schedule.watering.winter_days ?? 14,
   };
 
   const waterFrequency = wateringDays[season] ?? wateringDays.summer ?? 7;
@@ -53,30 +54,17 @@ export async function generateTasksForPlant(
       userId,
       taskType: "watering",
       taskTitle: "Time to water",
-      taskDetail: schedule.watering.notes || null,
+      taskDetail: schedule.watering.technique || schedule.watering.notes || null,
       dueDate: toDateStr(waterDate),
     });
     waterDate = addDays(waterDate, waterFrequency);
   }
 
+  // Fertilizer tasks — use new months_start/months_end fields
   if (schedule.fertilizer?.schedule?.length > 0) {
-    const currentMonth = today.getMonth() + 1;
     for (const phase of schedule.fertilizer.schedule) {
-      const monthRange = phase.months ?? "";
-      const monthNames: Record<string, number> = {
-        january: 1, february: 2, march: 3, april: 4, may: 5, june: 6,
-        july: 7, august: 8, september: 9, october: 10, november: 11, december: 12,
-        jan: 1, feb: 2, mar: 3, apr: 4, jun: 6, jul: 7, aug: 8,
-        sep: 9, oct: 10, nov: 11, dec: 12,
-      };
-
-      const monthMatches = monthRange.toLowerCase().match(/\b([a-z]+)\b/g) ?? [];
-      const monthNums = monthMatches
-        .map((m) => monthNames[m])
-        .filter((n) => n !== undefined) as number[];
-
-      const startMonth = monthNums[0] ?? currentMonth;
-      const endMonth = monthNums[monthNums.length - 1] ?? startMonth;
+      const startMonth = parseInt(String(phase.months_start ?? "1"), 10);
+      const endMonth = parseInt(String(phase.months_end ?? startMonth), 10);
 
       const freqMatch = (phase.frequency ?? "").match(/\d+/);
       const freqDays = freqMatch ? parseInt(freqMatch[0]) * 7 : 28;
@@ -93,8 +81,8 @@ export async function generateTasksForPlant(
           userId,
           taskType: "fertilizing",
           taskTitle: `Feed with ${phase.product_type ?? "fertilizer"}`,
-          taskDetail: `${phase.why ?? ""} ${phase.application ?? ""}`.trim(),
-          npkNote: phase.npk ? `Switch to ${phase.npk} this month` : null,
+          taskDetail: `${phase.rationale ?? ""} ${phase.application_method ?? ""}`.trim(),
+          npkNote: phase.npk ? `NPK: ${phase.npk}` : null,
           dueDate: toDateStr(fertDate),
         });
         fertDate = addDays(fertDate, freqDays);
@@ -102,34 +90,28 @@ export async function generateTasksForPlant(
     }
   }
 
+  // Pruning tasks — use timing_months array
   for (const pruning of schedule.pruning ?? []) {
-    const timing = pruning.timing ?? "";
-    const monthNames: Record<string, number> = {
-      january: 1, february: 2, march: 3, april: 4, may: 5, june: 6,
-      july: 7, august: 8, september: 9, october: 10, november: 11, december: 12,
-      jan: 1, feb: 2, mar: 3, apr: 4, jun: 6, jul: 7, aug: 8,
-      sep: 9, oct: 10, nov: 11, dec: 12,
-    };
-    const monthMatches = timing.toLowerCase().match(/\b([a-z]+)\b/g) ?? [];
-    const monthNum = monthMatches
-      .map((m) => monthNames[m])
-      .find((n) => n !== undefined);
-
-    if (monthNum) {
-      const pruneDate = new Date(today.getFullYear(), monthNum - 1, 15);
-      if (pruneDate >= today && pruneDate <= ninetyDaysOut) {
-        tasksToInsert.push({
-          plantId,
-          userId,
-          taskType: "pruning",
-          taskTitle: pruning.task,
-          taskDetail: pruning.notes || null,
-          dueDate: toDateStr(pruneDate),
-        });
+    const timingMonths = pruning.timing_months ?? [];
+    for (const monthStr of timingMonths) {
+      const monthNum = parseInt(String(monthStr), 10);
+      if (!isNaN(monthNum)) {
+        const pruneDate = new Date(today.getFullYear(), monthNum - 1, 15);
+        if (pruneDate >= today && pruneDate <= ninetyDaysOut) {
+          tasksToInsert.push({
+            plantId,
+            userId,
+            taskType: "pruning",
+            taskTitle: pruning.task,
+            taskDetail: pruning.climate_consideration || pruning.rationale || null,
+            dueDate: toDateStr(pruneDate),
+          });
+        }
       }
     }
   }
 
+  // Seasonal tasks
   for (const task of schedule.seasonal_tasks ?? []) {
     if (task.outdoor_only && locationType === "indoor") continue;
     const taskMonth = parseInt(task.month);
@@ -141,14 +123,17 @@ export async function generateTasksForPlant(
         userId,
         taskType: "seasonal",
         taskTitle: task.task,
-        taskDetail: `Priority: ${task.priority}`,
+        taskDetail: `${task.description ?? ""} (Priority: ${task.priority})`.trim(),
         dueDate: toDateStr(taskDate),
       });
     }
   }
 
+  // Frost alert task
   if (schedule.frost_sensitive && climateProfile?.firstFrost && schedule.frost_action) {
-    const [frostMonth, frostDay] = climateProfile.firstFrost.split("-").map(Number);
+    const parts = climateProfile.firstFrost.split("-").map(Number);
+    const frostMonth = parts[0] ?? 10;
+    const frostDay = parts[1] ?? 1;
     const frostDate = new Date(today.getFullYear(), frostMonth - 1, frostDay);
     const alertDate = addDays(frostDate, -14);
     if (alertDate >= today && alertDate <= ninetyDaysOut) {

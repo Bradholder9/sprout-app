@@ -18,6 +18,25 @@ export const plantsTable = pgTable("plants", {
   plantPhotoUrl: text("plant_photo_url"),
   addedAt: timestamp("added_at").defaultNow().notNull(),
   lastUpdated: timestamp("last_updated").defaultNow().notNull(),
+  // Extended tag extraction fields
+  cultivarName: text("cultivar_name"),
+  bloomTime: text("bloom_time"),
+  bloomColour: text("bloom_colour"),
+  matureSpread: text("mature_spread"),
+  spacing: text("spacing"),
+  hardinessZoneOnTag: text("hardiness_zone_on_tag"),
+  fruitingSeason: text("fruiting_season"),
+  daysToHarvest: text("days_to_harvest"),
+  specialFeatures: text("special_features"),
+  diseaseResistance: text("disease_resistance"),
+  fertilizerOnTag: text("fertilizer_on_tag"),
+  soilNotes: text("soil_notes"),
+  plantingDepth: text("planting_depth"),
+  plantingInstructions: text("planting_instructions"),
+  growerNotes: text("grower_notes"),
+  allOtherText: text("all_other_text"),
+  unreadableFields: text("unreadable_fields"),
+  matureHeightCm: text("mature_height_cm"),
 });
 
 export const insertPlantSchema = createInsertSchema(plantsTable).omit({ id: true, addedAt: true, lastUpdated: true });
