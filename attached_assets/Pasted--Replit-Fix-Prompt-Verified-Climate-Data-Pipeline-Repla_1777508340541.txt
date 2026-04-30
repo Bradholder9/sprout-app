@@ -1,0 +1,588 @@
+# Replit Fix Prompt — Verified Climate Data Pipeline
+
+## Replace Claude-generated frost dates with real verified API data
+
+This is a targeted architectural fix. The app currently asks Claude to generate
+frost dates from its training data. Claude’s training is heavily US-biased and
+conflates USDA Zone 6a with Canadian Zone 6a — which use different methodology
+and produce different dates. A user in Paris, Ontario and a user in Paris,
+Kentucky are both “Zone 6a” but have meaningfully different frost dates. Claude
+cannot reliably distinguish them. This fix replaces Claude’s frost date guesses
+with verified 30-year climate normal data from real weather stations.
+
+Both APIs used below are completely free and require no API keys.
+
+-----
+
+## The new climate data pipeline (replaces the current climate.js AI call)
+
+### Step 1 — Postal/zip code to coordinates
+
+### Step 2 — Coordinates to verified frost dates
+
+### Step 3 — Pass verified dates to Claude for narrative only
+
+### Step 4 — Store everything, display with attribution
+
+Build this as a new file: /server/ai/climate.js — replacing the existing one entirely.
+
+-----
+
+## Full implementation
+
+### /server/utils/geocode.js (new file)
+
+```javascript
+/**
+ * Convert a Canadian postal code or US zip code to lat/lng coordinates.
+ * Uses Nominatim (OpenStreetMap) — free, no API key required.
+ * Rate limit: 1 request per second. Cache aggressively.
+ */
+
+const NOMINATIM_BASE = 'https://nominatim.openstreetmap.org/search';
+
+async function postalCodeToCoords(postalCode) {
+  const country = isCanadianPostal(postalCode) ? 'Canada' : 'United States';
+  const query = `${postalCode}, ${country}`;
+  
+  const url = `${NOMINATIM_BASE}?q=${encodeURIComponent(query)}&format=json&limit=1&addressdetails=1`;
+  
+  const response = await fetch(url, {
+    headers: {
+      // Nominatim requires a User-Agent identifying your app
+      'User-Agent': 'Sprout-PlantCareApp/1.0 (contact@sprout.app)'
+    }
+  });
+  
+  if (!response.ok) {
+    throw new Error(`Geocoding failed: ${response.status}`);
+  }
+  
+  const data = await response.json();
+  
+  if (!data || data.length === 0) {
+    throw new Error('POSTAL_CODE_NOT_FOUND');
+  }
+  
+  const result = data[0];
+  return {
+    lat: parseFloat(result.lat),
+    lon: parseFloat(result.lon),
+    displayName: result.display_name,
+    city: result.address?.city || result.address?.town || result.address?.village || null,
+    region: result.address?.state || result.address?.province || null,
+    country: result.address?.country || null
+  };
+}
+
+function isCanadianPostal(code) {
+  // Canadian postal codes: A1A 1A1 format
+  return /^[A-Za-z]\d[A-Za-z][\s]?\d[A-Za-z]\d$/.test(code.trim());
+}
+
+module.exports = { postalCodeToCoords, isCanadianPostal };
+```
+
+-----
+
+### /server/utils/frostDates.js (new file)
+
+```javascript
+/**
+ * Calculate verified frost dates from 30-year climate normals.
+ * Uses Open-Meteo Climate API — free, no API key required.
+ * Data source: ERA5-Land reanalysis, 0.1° resolution (~11km grid).
+ * Covers 1940–present. We use 1991–2020 for consistency with 
+ * Environment Canada's standard 30-year normal period.
+ */
+
+const OPEN_METEO_CLIMATE = 'https://archive-api.open-meteo.com/v1/archive';
+
+async function getVerifiedFrostDates(lat, lon) {
+  // Fetch 30 years of daily minimum temperature data
+  // We use the ERA5 reanalysis which incorporates Environment Canada 
+  // weather station data for Canadian locations
+  
+  const url = new URL(OPEN_METEO_CLIMATE);
+  url.searchParams.set('latitude', lat.toFixed(4));
+  url.searchParams.set('longitude', lon.toFixed(4));
+  url.searchParams.set('start_date', '1991-01-01');
+  url.searchParams.set('end_date', '2020-12-31');
+  url.searchParams.set('daily', 'temperature_2m_min');
+  url.searchParams.set('timezone', 'auto');
+  url.searchParams.set('temperature_unit', 'celsius');
+  
+  const response = await fetch(url.toString());
+  
+  if (!response.ok) {
+    throw new Error(`Climate API failed: ${response.status}`);
+  }
+  
+  const data = await response.json();
+  
+  if (!data.daily || !data.daily.time || !data.daily.temperature_2m_min) {
+    throw new Error('CLIMATE_DATA_UNAVAILABLE');
+  }
+  
+  return calculateFrostDates(data.daily.time, data.daily.temperature_2m_min);
+}
+
+function calculateFrostDates(dates, minTemps) {
+  // Group by year, find last spring frost and first fall frost per year
+  const yearlyData = {};
+  
+  for (let i = 0; i < dates.length; i++) {
+    const date = new Date(dates[i]);
+    const year = date.getFullYear();
+    const month = date.getMonth() + 1; // 1-12
+    const dayOfYear = getDayOfYear(date);
+    const temp = minTemps[i];
+    
+    if (temp === null) continue; // skip missing data
+    
+    if (!yearlyData[year]) {
+      yearlyData[year] = { lastSpringFrost: null, firstFallFrost: null };
+    }
+    
+    // Spring: Jan 1 to Jun 30 (days 1-181)
+    // A frost day is any day where min temp <= 0°C
+    if (month >= 1 && month <= 6 && temp <= 0) {
+      // Keep the latest frost date in spring
+      if (!yearlyData[year].lastSpringFrost || 
+          dayOfYear > yearlyData[year].lastSpringFrost.dayOfYear) {
+        yearlyData[year].lastSpringFrost = {
+          dayOfYear,
+          month,
+          day: date.getDate()
+        };
+      }
+    }
+    
+    // Fall: Jul 1 to Dec 31 (days 182-366)
+    if (month >= 7 && month <= 12 && temp <= 0) {
+      // Keep the earliest frost date in fall
+      if (!yearlyData[year].firstFallFrost || 
+          dayOfYear < yearlyData[year].firstFallFrost.dayOfYear) {
+        yearlyData[year].firstFallFrost = {
+          dayOfYear,
+          month,
+          day: date.getDate()
+        };
+      }
+    }
+  }
+  
+  // Average the spring and fall frost dates across all years
+  const springFrosts = Object.values(yearlyData)
+    .filter(y => y.lastSpringFrost !== null)
+    .map(y => y.lastSpringFrost.dayOfYear);
+    
+  const fallFrosts = Object.values(yearlyData)
+    .filter(y => y.firstFallFrost !== null)
+    .map(y => y.firstFallFrost.dayOfYear);
+  
+  const avgSpringDay = Math.round(average(springFrosts));
+  const avgFallDay = Math.round(average(fallFrosts));
+  
+  // Also calculate the 80th percentile (safer planting date — 
+  // only 20% chance of frost after this date, vs 50% for the mean)
+  const safeSpringDay = Math.round(percentile(springFrosts, 80));
+  
+  const avgLastFrost = dayOfYearToMonthDay(avgSpringDay);
+  const safeLastFrost = dayOfYearToMonthDay(safeSpringDay);
+  const avgFirstFrost = dayOfYearToMonthDay(avgFallDay);
+  
+  const growingSeasonDays = avgFallDay - avgSpringDay;
+  
+  return {
+    last_frost_avg: avgLastFrost,           // e.g. "05-03" (50% probability)
+    last_frost_safe: safeLastFrost,         // e.g. "05-17" (80% probability — safer for tender plants)
+    first_frost_avg: avgFirstFrost,         // e.g. "10-08"
+    growing_season_days: growingSeasonDays,
+    years_analyzed: Object.keys(yearlyData).length,
+    data_source: 'ERA5-Land reanalysis 1991-2020',
+    probability_note: 'Average date carries 50% frost probability. Safe date carries 20% probability.'
+  };
+}
+
+// --- Utility functions ---
+
+function getDayOfYear(date) {
+  const start = new Date(date.getFullYear(), 0, 0);
+  const diff = date - start;
+  const oneDay = 1000 * 60 * 60 * 24;
+  return Math.floor(diff / oneDay);
+}
+
+function dayOfYearToMonthDay(dayOfYear) {
+  // Use a non-leap year for consistency
+  const date = new Date(2001, 0, dayOfYear);
+  const month = String(date.getMonth() + 1).padStart(2, '0');
+  const day = String(date.getDate()).padStart(2, '0');
+  return `${month}-${day}`; // MM-DD format
+}
+
+function average(arr) {
+  return arr.reduce((sum, val) => sum + val, 0) / arr.length;
+}
+
+function percentile(arr, p) {
+  const sorted = [...arr].sort((a, b) => a - b);
+  const index = Math.ceil((p / 100) * sorted.length) - 1;
+  return sorted[index];
+}
+
+module.exports = { getVerifiedFrostDates };
+```
+
+-----
+
+### /server/ai/climate.js (replace entire file)
+
+```javascript
+/**
+ * Climate profile generation — hybrid approach:
+ * - Frost dates: verified from Open-Meteo ERA5 climate data (accurate)
+ * - Narrative description, zone, Köppen: Claude API (contextual)
+ * 
+ * This separation ensures the most consequential data (frost dates that
+ * affect planting decisions) comes from verified sources, while Claude
+ * handles the narrative and qualitative climate context it's good at.
+ */
+
+const Anthropic = require('@anthropic-ai/sdk');
+const { postalCodeToCoords } = require('../utils/geocode');
+const { getVerifiedFrostDates } = require('../utils/frostDates');
+
+const client = new Anthropic();
+
+async function generateClimateProfile(postalCode) {
+  
+  // --- Step 1: Geocode the postal code ---
+  let coords;
+  try {
+    coords = await postalCodeToCoords(postalCode);
+  } catch (err) {
+    if (err.message === 'POSTAL_CODE_NOT_FOUND') {
+      throw new Error('POSTAL_CODE_NOT_FOUND');
+    }
+    throw new Error('GEOCODING_FAILED');
+  }
+  
+  // --- Step 2: Get verified frost dates from climate data ---
+  let frostData;
+  try {
+    frostData = await getVerifiedFrostDates(coords.lat, coords.lon);
+  } catch (err) {
+    // If climate API fails, fall back to Claude but flag it
+    console.warn('Climate API failed, falling back to Claude estimate:', err.message);
+    frostData = null;
+  }
+  
+  // --- Step 3: Ask Claude for narrative + zone context only ---
+  // Critically: if we have verified frost dates, we pass them in as facts
+  // Claude cannot override or second-guess them
+  
+  const frostContext = frostData 
+    ? `The verified frost dates for this exact location, calculated from 30 years 
+       of ERA5 climate reanalysis data (1991-2020), are:
+       - Average last spring frost: ${frostData.last_frost_avg} (50% probability)
+       - Safe last spring frost (80% confidence): ${frostData.last_frost_safe}
+       - Average first fall frost: ${frostData.first_frost_avg}
+       - Growing season: approximately ${frostData.growing_season_days} days
+       
+       Use EXACTLY these dates in your response. Do not estimate, adjust, or 
+       replace these dates with zone-based averages. They are verified data, 
+       not estimates.`
+    : `Frost date data is unavailable for this location. Provide your best 
+       estimate based on the location and climate zone, and flag that these 
+       are estimates in the climate_data_verified field.`;
+  
+  const systemPrompt = `You are a horticultural climate expert with deep knowledge 
+of Canadian and North American growing conditions. Return only valid JSON, 
+no markdown, no preamble, no explanation outside the JSON structure.
+
+CRITICAL: Canadian hardiness zones use Natural Resources Canada methodology, 
+which differs from USDA zones. A Canadian Zone 6a and a USDA Zone 6a are NOT 
+identical — do not conflate them. When identifying the hardiness zone for a 
+Canadian location, use the NRC Canadian zone system. When identifying USDA 
+zone equivalents, note that Canadian zones typically run 0.5-1 zone colder 
+than their USDA equivalents at the same location.`;
+
+  const userPrompt = `Generate a climate profile for this location:
+  
+Location: ${coords.city || ''}, ${coords.region || ''}, ${coords.country || ''}
+Coordinates: ${coords.lat.toFixed(4)}, ${coords.lon.toFixed(4)}
+Postal/ZIP: ${postalCode}
+
+${frostContext}
+
+Return this exact JSON structure:
+{
+  "zone_canada": "Canadian NRC hardiness zone if Canadian location, e.g. '6a', or null if US location",
+  "zone_usda": "USDA hardiness zone, e.g. '6a'",
+  "zone_display": "The zone string to show users — use Canadian zone for Canadian locations",
+  "koppen": "Köppen climate classification code e.g. 'Dfb'",
+  "climate_type": "Plain English climate type e.g. 'Humid Continental'",
+  "climate_description": "2-3 sentence description of what this climate means for a gardener at this specific location. Mention the city/region by name. Include the key seasonal characteristics a gardener needs to know.",
+  "last_frost_avg": "${frostData ? frostData.last_frost_avg : 'MM-DD — your estimate'}",
+  "last_frost_safe": "${frostData ? frostData.last_frost_safe : 'MM-DD — your estimate, ~2 weeks after avg'}",
+  "first_frost_avg": "${frostData ? frostData.first_frost_avg : 'MM-DD — your estimate'}",
+  "growing_season_days": ${frostData ? frostData.growing_season_days : 'your estimate as number'},
+  "summer_high_avg_c": estimated average summer high temperature in Celsius as number,
+  "winter_low_avg_c": estimated average winter low temperature in Celsius as number,
+  "annual_rainfall_mm": estimated average annual rainfall in mm as number,
+  "climate_data_verified": ${frostData ? 'true' : 'false'},
+  "data_source": "${frostData ? 'ERA5-Land reanalysis 1991-2020 via Open-Meteo' : 'Claude estimate — climate API unavailable'}"
+}`;
+
+  const response = await client.messages.create({
+    model: 'claude-sonnet-4-20250514',
+    max_tokens: 1000,
+    messages: [{ role: 'user', content: userPrompt }],
+    system: systemPrompt
+  });
+  
+  const text = response.content
+    .filter(b => b.type === 'text')
+    .map(b => b.text)
+    .join('');
+  
+  const clean = text.replace(/```json|```/g, '').trim();
+  const profile = JSON.parse(clean);
+  
+  // Merge in the verified frost data directly (overrides Claude if it 
+  // tried to change anything)
+  if (frostData) {
+    profile.last_frost_avg = frostData.last_frost_avg;
+    profile.last_frost_safe = frostData.last_frost_safe;
+    profile.first_frost_avg = frostData.first_frost_avg;
+    profile.growing_season_days = frostData.growing_season_days;
+    profile.years_analyzed = frostData.years_analyzed;
+    profile.climate_data_verified = true;
+    profile.data_source = frostData.data_source;
+  }
+  
+  // Attach the coordinates for use elsewhere (weather, etc.)
+  profile.lat = coords.lat;
+  profile.lon = coords.lon;
+  profile.city = coords.city;
+  profile.region = coords.region;
+  
+  return profile;
+}
+
+module.exports = { generateClimateProfile };
+```
+
+-----
+
+### /server/routes/climate.js — update error handling
+
+```javascript
+// Update the postal code route to handle the new error types
+
+router.post('/climate-profile', authenticateToken, async (req, res) => {
+  const { postalCode } = req.body;
+  
+  if (!postalCode || postalCode.trim().length < 3) {
+    return res.status(400).json({ error: 'Please enter a valid postal or zip code.' });
+  }
+  
+  try {
+    const profile = await generateClimateProfile(postalCode.trim());
+    
+    // Save to user record
+    await db.run(
+      'UPDATE users SET postal_code = ?, climate_profile = ? WHERE id = ?',
+      [postalCode.trim(), JSON.stringify(profile), req.user.id]
+    );
+    
+    res.json({ success: true, profile });
+    
+  } catch (err) {
+    console.error('Climate profile generation failed:', err);
+    
+    if (err.message === 'POSTAL_CODE_NOT_FOUND') {
+      return res.status(422).json({ 
+        error: "We didn't recognise that postal code — double-check it and try again." 
+      });
+    }
+    
+    if (err.message === 'GEOCODING_FAILED') {
+      return res.status(503).json({ 
+        error: "We couldn't look up that location right now — please try again." 
+      });
+    }
+    
+    res.status(500).json({ 
+      error: "Something went wrong building your climate profile — please try again." 
+    });
+  }
+});
+```
+
+-----
+
+## UI changes — display both frost dates and add attribution
+
+### Climate pill on home screen
+
+Update the climate pill to show the SAFE last frost date (80% confidence),
+not the average. The safe date is more useful for gardeners making actual
+planting decisions. Show both on the Settings screen.
+
+Climate pill content (home screen):
+
+```
+Zone [zone_display]  ·  Safe to plant after [last_frost_safe formatted]  ·  [growing_season_days] growing days
+```
+
+Format last_frost_safe from MM-DD to a readable date:
+
+- “05-17” → “May 17”
+- “04-30” → “Apr 30”
+
+### Settings screen — expanded climate card
+
+Update the climate info card in Settings to show:
+
+```
+[Zone badge]  6a  ·  169 growing days
+
+Last spring frost (avg):   May 3       ← from last_frost_avg
+Safe planting date:        May 17      ← from last_frost_safe, labelled clearly
+First fall frost (avg):    Oct 8       ← from first_frost_avg
+
+[Climate description paragraph — 2-3 sentences]
+
+[If climate_data_verified is true:]
+Small text, DM Sans 11px sage: 
+"Frost dates calculated from 30-year ERA5 climate data (1991–2020)"
+
+[If climate_data_verified is false:]
+Small amber text, DM Sans 11px:
+"⚠ Frost dates are estimates — verify with your local weather service"
+```
+
+### Plant profile frost alert
+
+Update the frost alert callout on the plant profile to use last_frost_safe
+(not last_frost_avg) when advising users about when it’s safe to plant
+frost-sensitive species outdoors. The safe date is the appropriate one for
+this context since it’s advising a planting decision.
+
+Change the frost alert copy template to:
+“[Plant name] is frost-sensitive. In [city], the last frost typically passes
+by [last_frost_avg formatted] but it’s safest to wait until [last_frost_safe
+formatted] before planting outdoors. Cover or bring inside if frost is forecast.”
+
+-----
+
+## Caching — important for performance and API rate limits
+
+Both Nominatim and Open-Meteo have rate limits. Add simple caching:
+
+### /server/utils/climateCache.js (new file)
+
+```javascript
+/**
+ * Simple in-memory cache for climate data.
+ * In production, replace with Redis or a DB table.
+ * Climate normals don't change — cache indefinitely per postal code.
+ */
+
+const cache = new Map();
+
+function getCached(postalCode) {
+  const key = postalCode.trim().toUpperCase().replace(/\s/g, '');
+  return cache.get(key) || null;
+}
+
+function setCached(postalCode, data) {
+  const key = postalCode.trim().toUpperCase().replace(/\s/g, '');
+  cache.set(key, {
+    data,
+    cachedAt: new Date().toISOString()
+  });
+}
+
+module.exports = { getCached, setCached };
+```
+
+In climate.js, check the cache before making any API calls:
+
+```javascript
+const { getCached, setCached } = require('../utils/climateCache');
+
+async function generateClimateProfile(postalCode) {
+  // Check cache first
+  const cached = getCached(postalCode);
+  if (cached) {
+    console.log(`Climate cache hit for ${postalCode}`);
+    return cached.data;
+  }
+  
+  // ... rest of the function
+  
+  // Before returning, cache the result
+  setCached(postalCode, profile);
+  return profile;
+}
+```
+
+Additionally, store the climate profile in the database (already done via
+the users table). On subsequent logins or app loads, read from the DB rather
+than calling the APIs again. Only regenerate if the user explicitly changes
+their postal code in Settings.
+
+-----
+
+## Testing — verify with these specific postal codes
+
+After implementing, test these exact postal codes and verify the frost dates
+match real-world expectations. Log the full API response to the server console
+for each test.
+
+|Postal Code|Location         |Expected last frost|Notes                   |
+|-----------|-----------------|-------------------|------------------------|
+|N3L 0L6    |New Hamburg, ON  |~May 1–5           |Original test case      |
+|N3Y 1A1    |Paris, ON        |~May 1–5           |User’s actual location  |
+|V6B 1A1    |Vancouver, BC    |~Mar 15–30         |Mild coastal climate    |
+|T2P 1J9    |Calgary, AB      |~May 20–25         |Cold prairie climate    |
+|M5V 2T6    |Toronto, ON      |~Apr 20–30         |Urban heat island effect|
+|K1A 0A1    |Ottawa, ON       |~May 5–15          |Colder than Toronto     |
+|H3A 0G4    |Montreal, QC     |~May 1–10          |Quebec continental      |
+|10001      |New York, NY     |~Apr 1–15          |US zip comparison       |
+|90210      |Beverly Hills, CA|~Jan 1–Feb 1       |Warm US comparison      |
+
+For each test, verify:
+
+- [ ] Geocoding returns correct lat/lon (log to console)
+- [ ] Open-Meteo returns 30 years of temperature data (log record count)
+- [ ] last_frost_avg is within 1 week of what local gardening resources show
+- [ ] last_frost_safe is approximately 10-14 days after last_frost_avg
+- [ ] growing_season_days is plausible for the region
+- [ ] climate_data_verified is true in the returned profile
+- [ ] The full profile saves correctly to the database
+
+If any test postal code fails geocoding, check the Nominatim query format.
+Canadian postal codes should be formatted as “N3L 0L6, Canada” (with space
+in the middle and country appended).
+
+-----
+
+## What Claude still handles (do not change these)
+
+- zone_canada and zone_usda identification
+- koppen classification
+- climate_type plain English label
+- climate_description narrative paragraph
+- summer_high_avg_c and winter_low_avg_c estimates
+- annual_rainfall_mm estimate
+- All plant schedule narrative text
+- All care advice and recommendations
+
+Claude is excellent at qualitative climate reasoning and narrative. It is
+not a reliable source for specific numerical frost dates. This fix gives
+each function the job it’s best at.

@@ -159,12 +159,52 @@ export default function Settings() {
             </div>
             {me?.climateProfile && (
               <div className="px-4 pb-4 border-t border-border-color pt-3">
-                <p className="font-sans text-[11px] text-sage">
-                  {(me.climateProfile as { zone: string }).zone} · {(me.climateProfile as { growingSeasonDays: number }).growingSeasonDays} growing days
-                </p>
-                <p className="font-sans text-[11px] text-sage mt-0.5 italic">
-                  {(me.climateProfile as { climateDescription: string }).climateDescription}
-                </p>
+                {(() => {
+                  const cp = me.climateProfile as {
+                    zone?: string;
+                    growingSeasonDays?: number;
+                    lastFrost?: string;
+                    lastFrostSafe?: string;
+                    firstFrost?: string;
+                    climateDescription?: string;
+                    climateDataVerified?: boolean;
+                    dataSource?: string;
+                  };
+                  const fmt = (mmdd?: string) => {
+                    if (!mmdd) return "–";
+                    const [mm, dd] = mmdd.split("-").map(Number);
+                    const m = ["Jan","Feb","Mar","Apr","May","Jun","Jul","Aug","Sep","Oct","Nov","Dec"];
+                    return `${m[mm - 1]} ${dd}`;
+                  };
+                  return (
+                    <div className="flex flex-col gap-2">
+                      <div className="flex items-center gap-2">
+                        <span className="px-2 py-0.5 rounded font-sans font-medium text-[11px] bg-forest text-cream">Zone {cp.zone}</span>
+                        <span className="font-sans text-[11px] text-sage">{cp.growingSeasonDays} growing days</span>
+                      </div>
+                      <div className="grid grid-cols-3 gap-2 mt-1">
+                        {[
+                          { label: "Last frost (avg)", val: fmt(cp.lastFrost) },
+                          { label: "Safe to plant", val: fmt(cp.lastFrostSafe) },
+                          { label: "First fall frost", val: fmt(cp.firstFrost) },
+                        ].map(({ label, val }) => (
+                          <div key={label}>
+                            <p className="font-sans text-[9px] text-sage uppercase tracking-wide">{label}</p>
+                            <p className="font-sans font-medium text-[13px] text-forest mt-0.5">{val}</p>
+                          </div>
+                        ))}
+                      </div>
+                      {cp.climateDescription && (
+                        <p className="font-sans text-[11px] text-sage italic leading-relaxed mt-1">{cp.climateDescription}</p>
+                      )}
+                      {cp.climateDataVerified ? (
+                        <p className="font-sans text-[10px] text-sage">Frost dates calculated from 30-year ERA5 climate data (1991–2020)</p>
+                      ) : (
+                        <p className="font-sans text-[10px]" style={{ color: "#d4922a" }}>⚠ Frost dates are estimates — verify with your local weather service</p>
+                      )}
+                    </div>
+                  );
+                })()}
               </div>
             )}
           </div>
