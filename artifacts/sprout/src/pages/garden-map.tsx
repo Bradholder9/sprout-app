@@ -13,7 +13,9 @@ import {
 } from "@workspace/api-client-react";
 import type { Plant, GardenZone } from "@workspace/api-client-react";
 import { useQueryClient } from "@tanstack/react-query";
-import { Plus, MoreHorizontal, Pencil, Check, X, ChevronLeft } from "lucide-react";
+import { Plus, MoreHorizontal, Pencil, Check, X, ChevronLeft, Camera } from "lucide-react";
+import { compressImage } from "@/lib/imageUtils";
+import { useUploadPlantPhoto } from "@workspace/api-client-react";
 import BottomNav from "@/components/BottomNav";
 
 // ── Types ────────────────────────────────────────────────────────────────────
@@ -105,8 +107,8 @@ function ZoneWizard({ onComplete, onCancel }: {
   return (
     <div className="fixed inset-0 z-50 flex flex-col justify-end bg-black/40" onClick={onCancel}>
       <div
-        className="bg-[#faf6ef] rounded-t-3xl px-5 pt-5 pb-10 max-w-[480px] w-full mx-auto"
-        style={{ minHeight: "55vh" }}
+        className="bg-[#faf6ef] rounded-t-3xl px-5 pt-5 pb-10 max-w-[480px] w-full mx-auto overflow-y-auto"
+        style={{ maxHeight: "88vh" }}
         onClick={e => e.stopPropagation()}
       >
         {/* Handle */}
@@ -247,7 +249,7 @@ function ZoneMenuSheet({ zone, onClose, onRename, onChangeType, onChangeFacing, 
 
   return (
     <div className="fixed inset-0 z-50 flex flex-col justify-end bg-black/40" onClick={onClose}>
-      <div className="bg-[#faf6ef] rounded-t-3xl px-5 pt-5 pb-10 max-w-[480px] w-full mx-auto" onClick={e => e.stopPropagation()}>
+      <div className="bg-[#faf6ef] rounded-t-3xl px-5 pt-5 pb-10 max-w-[480px] w-full mx-auto overflow-y-auto" style={{ maxHeight: "75vh" }} onClick={e => e.stopPropagation()}>
         <div className="w-9 h-1 bg-[#e0d8cc] rounded-full mx-auto mb-5" />
         <p className="font-serif font-semibold text-[18px] text-forest mb-4 text-center">{zone.name}</p>
 
@@ -314,7 +316,7 @@ function TaskSheet({ info, onClose }: { info: TaskSheetInfo; onClose: () => void
   const [, navigate] = useLocation();
   return (
     <div className="fixed inset-0 z-50 flex flex-col justify-end bg-black/30" onClick={onClose}>
-      <div className="bg-[#faf6ef] rounded-t-[20px] px-5 pt-4 pb-10 max-w-[480px] w-full mx-auto" onClick={e => e.stopPropagation()}>
+      <div className="bg-[#faf6ef] rounded-t-[20px] px-5 pt-4 pb-10 max-w-[480px] w-full mx-auto overflow-y-auto" style={{ maxHeight: "70vh" }} onClick={e => e.stopPropagation()}>
         <div className="w-9 h-1 bg-[#e0d8cc] rounded-full mx-auto mb-4" />
         <div className="flex items-center gap-3 mb-3">
           <div className="w-11 h-11 rounded-full overflow-hidden border-2 border-white shrink-0" style={{ boxShadow:"0 2px 8px rgba(0,0,0,0.2)" }}>
@@ -772,6 +774,270 @@ function SketchCanvas({
   );
 }
 
+// ── Photo Canvas (canvas_type = "photo" | "plan") ────────────────────────────────
+
+function PhotoCanvas({
+  zone, allPlants, onSavePhotoUrl, onPlacePlant, onMovePlant, onRemovePlant,
+}: {
+  zone: GardenZone & { positions: ZonePosition[] };
+  allPlants: Plant[];
+  onSavePhotoUrl: (url: string) => void;
+  onPlacePlant: (plantId: number, x: number, y: number) => void;
+  onMovePlant: (plantId: number, x: number, y: number) => void;
+  onRemovePlant: (plantId: number) => void;
+}) {
+  const [editMode, setEditMode]           = useState(false);
+  const [ghostPlant, setGhostPlant]       = useState<GhostPlant | null>(null);
+  const [taskSheet, setTaskSheet]         = useState<TaskSheetInfo | null>(null);
+  const [bouncing, setBouncing]           = useState(false);
+  const [trayMapped, setTrayMapped]       = useState(false);
+  const [pendingRemoveId, setPendingRemoveId] = useState<number | null>(null);
+  const [isUploading, setIsUploading]     = useState(false);
+
+  const canvasRef   = useRef<HTMLDivElement>(null);
+  const dragRef     = useRef<{ plantId: number; startCX: number; startCY: number; startX: number; startY: number } | null>(null);
+  const lpTimer     = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+  const ghostStart  = useRef<{ x: number; y: number } | null>(null);
+  const fileInputRef = useRef<HTMLInputElement>(null);
+
+  const { mutate: uploadPhoto } = useUploadPlantPhoto();
+
+  const positions     = zone.positions as ZonePosition[];
+  const placedPlantIds = new Set(positions.map(p => p.plantId));
+
+  const pct = (px: number, dim: number) => (px / dim) * 100;
+
+  const handleFileChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    setIsUploading(true);
+    try {
+      const compressed = await compressImage(file);
+      uploadPhoto(
+        { data: { imageBase64: compressed.imageBase64, mimeType: compressed.mimeType } },
+        {
+          onSuccess: (result: { url: string }) => { onSavePhotoUrl(result.url); setIsUploading(false); },
+          onError: () => setIsUploading(false),
+        },
+      );
+    } catch { setIsUploading(false); }
+  };
+
+  const onPlantDotDown = (e: React.PointerEvent, pos: ZonePosition) => {
+    e.stopPropagation();
+    if (!editMode) return;
+    dragRef.current = { plantId: pos.plantId, startCX: e.clientX, startCY: e.clientY, startX: pos.xPercent, startY: pos.yPercent };
+    (e.currentTarget as Element).setPointerCapture(e.pointerId);
+    lpTimer.current = setTimeout(() => setPendingRemoveId(pos.plantId), 300);
+  };
+
+  const onPlantDotMove = (e: React.PointerEvent) => {
+    const dr = dragRef.current;
+    if (!dr || !canvasRef.current) return;
+    clearTimeout(lpTimer.current);
+    setPendingRemoveId(null);
+    const rect = canvasRef.current.getBoundingClientRect();
+    const newX = Math.max(2, Math.min(98, dr.startX + pct(e.clientX - dr.startCX, rect.width)));
+    const newY = Math.max(2, Math.min(98, dr.startY + pct(e.clientY - dr.startCY, rect.height)));
+    onMovePlant(dr.plantId, Math.round(newX), Math.round(newY));
+  };
+
+  const onPlantDotUp = () => { clearTimeout(lpTimer.current); dragRef.current = null; };
+
+  const onPlantDotTap = (pos: ZonePosition) => {
+    if (editMode) return;
+    const plant = allPlants.find(p => p.id === pos.plantId);
+    const tasks = plant?.nextTask ? [{ type: plant.nextTask.taskType, title: plant.nextTask.taskTitle }] : [];
+    setTaskSheet({ plantId: pos.plantId, name: pos.plant?.nickname ?? pos.plant?.commonName ?? "Plant", photo: pos.plant?.displayPhotoUrl ?? null, tasks });
+  };
+
+  const startTrayDrag = (e: React.PointerEvent, plant: Plant) => {
+    ghostStart.current = { x: e.clientX, y: e.clientY };
+    lpTimer.current = setTimeout(() => {
+      setGhostPlant({ plantId: plant.id, name: plant.nickname ?? plant.commonName, photo: plant.displayPhotoUrl ?? null, x: e.clientX, y: e.clientY });
+      ghostStart.current = null;
+    }, 300);
+  };
+
+  const cancelTrayDrag = () => { clearTimeout(lpTimer.current); ghostStart.current = null; };
+
+  useEffect(() => {
+    if (!ghostPlant) return;
+    const onMove = (e: PointerEvent) => setGhostPlant(prev => prev ? { ...prev, x: e.clientX, y: e.clientY } : null);
+    const onUp   = (e: PointerEvent) => {
+      if (canvasRef.current) {
+        const rect = canvasRef.current.getBoundingClientRect();
+        if (e.clientX >= rect.left && e.clientX <= rect.right && e.clientY >= rect.top && e.clientY <= rect.bottom) {
+          const x = Math.max(2, Math.min(98, Math.round(pct(e.clientX - rect.left, rect.width))));
+          const y = Math.max(2, Math.min(98, Math.round(pct(e.clientY - rect.top, rect.height))));
+          onPlacePlant(ghostPlant.plantId, x, y);
+          const newCount = placedPlantIds.size + (placedPlantIds.has(ghostPlant.plantId) ? 0 : 1);
+          if (newCount >= allPlants.length && allPlants.length > 0) {
+            setBouncing(true); setTimeout(() => setBouncing(false), 600 + allPlants.length * 60);
+            setTrayMapped(true);
+          }
+        }
+      }
+      setGhostPlant(null);
+    };
+    window.addEventListener("pointermove", onMove);
+    window.addEventListener("pointerup", onUp);
+    return () => { window.removeEventListener("pointermove", onMove); window.removeEventListener("pointerup", onUp); };
+  }, [ghostPlant, placedPlantIds, allPlants.length, onPlacePlant]);
+
+  const canvasType = zone.canvasType ?? "photo";
+  const uploadLabel = canvasType === "plan" ? "Upload your garden plan" : "Add a photo of this area";
+  const uploadHint  = canvasType === "plan" ? "A plan, sketch, or satellite view works well" : "A clear top-down view helps with plant placement";
+
+  // ── Upload prompt ──────────────────────────────────────────────────────────
+  if (!zone.photoUrl) {
+    return (
+      <div className="mx-3 my-4 flex flex-col items-center justify-center gap-4 rounded-2xl border-2 border-dashed border-[#c0d0c2] bg-[#f0f4ea] py-12 px-6 text-center">
+        <div className="w-14 h-14 rounded-full bg-[#e4ede5] flex items-center justify-center">
+          <Camera size={24} className="text-sage" />
+        </div>
+        <div>
+          <p className="font-serif font-semibold text-[17px] text-forest mb-1">{uploadLabel}</p>
+          <p className="font-sans text-[12px] text-sage">{uploadHint}</p>
+        </div>
+        <button
+          onClick={() => fileInputRef.current?.click()}
+          disabled={isUploading}
+          className="px-6 py-3 rounded-2xl bg-terracotta text-cream font-sans text-[14px] font-semibold active:opacity-80"
+        >
+          {isUploading ? "Uploading…" : canvasType === "plan" ? "Choose file" : "Take photo / Choose from library"}
+        </button>
+        <input
+          ref={fileInputRef}
+          type="file"
+          accept="image/*"
+          capture={canvasType === "photo" ? "environment" : undefined}
+          onChange={handleFileChange}
+          className="hidden"
+        />
+      </div>
+    );
+  }
+
+  // ── Photo with plant placement ─────────────────────────────────────────────
+  return (
+    <div className="flex flex-col">
+      {/* Edit/Done + replace photo button */}
+      <div className="flex justify-between items-center px-3 py-2">
+        <button onClick={() => fileInputRef.current?.click()} className="font-sans text-[11px] text-sage underline">
+          {isUploading ? "Uploading…" : "Replace photo"}
+        </button>
+        <button
+          onClick={() => { setEditMode(e => !e); setPendingRemoveId(null); }}
+          className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg font-sans text-[12px] font-medium"
+          style={{ background: editMode ? "#1a3a2a" : "#e4ede5", color: editMode ? "#f5f0e8" : "#1a3a2a" }}
+        >
+          {editMode ? <><Check size={12} /> Done</> : <><Pencil size={12} /> Edit</>}
+        </button>
+      </div>
+
+      {/* Canvas: photo background + plant icons */}
+      <div
+        ref={canvasRef}
+        className="relative mx-3 rounded-2xl overflow-hidden select-none"
+        style={{ height: 400, touchAction: "none" }}
+        onClick={() => { if (editMode) setPendingRemoveId(null); }}
+        onPointerMove={onPlantDotMove}
+        onPointerUp={onPlantDotUp}
+      >
+        <img src={zone.photoUrl} alt="" className="absolute inset-0 w-full h-full object-cover" />
+        {/* Semi-transparent overlay in edit mode */}
+        {editMode && <div className="absolute inset-0 bg-black/10" />}
+
+        {/* Plant dots */}
+        {positions.map((pos, idx) => {
+          const plant  = allPlants.find(p => p.id === pos.plantId);
+          const health = plant ? getHealth(plant) : "green";
+          const showRemove = pendingRemoveId === pos.plantId && editMode;
+          return (
+            <div key={pos.plantId}
+              style={{ position:"absolute", left:`${pos.xPercent}%`, top:`${pos.yPercent}%`, transform:"translate(-50%,-50%)", touchAction:"none", zIndex:10,
+                animation: bouncing ? `bounce-plant 400ms ease-in-out ${idx * 60}ms both` : undefined }}
+              onPointerDown={e => onPlantDotDown(e, pos)}
+              onClick={() => onPlantDotTap(pos)}
+            >
+              {showRemove && (
+                <button className="absolute -top-2 -left-2 z-20 w-5 h-5 bg-red-500 rounded-full flex items-center justify-center"
+                  onClick={e => { e.stopPropagation(); onRemovePlant(pos.plantId); setPendingRemoveId(null); }}>
+                  <X size={10} className="text-white" />
+                </button>
+              )}
+              <div className="relative w-11 h-11 rounded-full overflow-hidden border-[2.5px] border-white" style={{ boxShadow:"0 2px 8px rgba(0,0,0,0.2)" }}>
+                {pos.plant?.displayPhotoUrl
+                  ? <img src={pos.plant.displayPhotoUrl} alt="" className="w-full h-full object-cover" />
+                  : <div className="w-full h-full bg-[#e4ede5] flex items-center justify-center text-[22px]">🌿</div>}
+              </div>
+              <div className="absolute top-0 right-0 w-[10px] h-[10px] rounded-full border-[1.5px] border-white" style={{ background: HEALTH_COLORS[health] }} />
+              <div className="absolute top-full left-1/2 -translate-x-1/2 mt-0.5 px-1 py-0.5 rounded font-sans font-medium text-[9px] text-white whitespace-nowrap"
+                style={{ background:"rgba(28,58,40,0.75)", maxWidth:72, overflow:"hidden", textOverflow:"ellipsis" }}>
+                {(pos.plant?.nickname ?? pos.plant?.commonName ?? "Plant").slice(0, 12)}
+              </div>
+            </div>
+          );
+        })}
+      </div>
+
+      {/* Plant tray (edit mode) */}
+      {editMode && (
+        <div className="mx-3 mt-2 mb-3 rounded-2xl border border-[#e0d8cc] bg-cream overflow-hidden" style={{ height: 120 }}>
+          {trayMapped && placedPlantIds.size >= allPlants.length && allPlants.length > 0 ? (
+            <div className="h-full flex items-center justify-center">
+              <p className="font-sans text-[12px] text-sage">Your garden is mapped 🌱</p>
+            </div>
+          ) : (
+            <div className="flex items-center gap-3 px-3 h-full overflow-x-auto scrollbar-hide">
+              {allPlants.length === 0 && <p className="font-sans text-[12px] text-sage w-full text-center">Add plants to place them on the map</p>}
+              {(allPlants as Plant[]).map(plant => {
+                const isPlaced = placedPlantIds.has(plant.id);
+                return (
+                  <div key={plant.id} className="shrink-0 flex flex-col items-center gap-1" style={{ touchAction:"none" }}
+                    onPointerDown={e => { e.preventDefault(); startTrayDrag(e, plant); }}
+                    onPointerMove={e => { if (ghostStart.current) { if (Math.abs(e.clientX - ghostStart.current.x) > 8 || Math.abs(e.clientY - ghostStart.current.y) > 8) cancelTrayDrag(); } }}
+                    onPointerUp={cancelTrayDrag} onPointerCancel={cancelTrayDrag}
+                  >
+                    <div className="relative w-11 h-11 rounded-full overflow-hidden border-2 border-white" style={{ boxShadow:"0 1px 4px rgba(0,0,0,0.15)", opacity: isPlaced ? 0.7 : 1 }}>
+                      {plant.displayPhotoUrl ? <img src={plant.displayPhotoUrl} alt="" className="w-full h-full object-cover" draggable={false} /> : <div className="w-full h-full bg-[#e4ede5] flex items-center justify-center text-[20px]">🌿</div>}
+                      {isPlaced && <div className="absolute bottom-0 right-0 w-4 h-4 bg-[#4caf50] rounded-full flex items-center justify-center border border-white"><Check size={8} className="text-white" /></div>}
+                    </div>
+                    <span className="font-sans text-[9px] text-sage text-center" style={{ maxWidth:48, overflow:"hidden", textOverflow:"ellipsis", whiteSpace:"nowrap" }}>
+                      {(plant.nickname ?? plant.commonName).slice(0, 10)}
+                    </span>
+                  </div>
+                );
+              })}
+            </div>
+          )}
+        </div>
+      )}
+
+      {/* Ghost overlay + task sheet + hidden file input */}
+      {ghostPlant && (
+        <div className="fixed z-50 pointer-events-none" style={{ left: ghostPlant.x - 22, top: ghostPlant.y - 22, width:44, height:44 }}>
+          <div className="w-11 h-11 rounded-full overflow-hidden border-[2.5px] border-white opacity-90" style={{ boxShadow:"0 4px 16px rgba(0,0,0,0.3)" }}>
+            {ghostPlant.photo ? <img src={ghostPlant.photo} alt="" className="w-full h-full object-cover" /> : <div className="w-full h-full bg-[#e4ede5] flex items-center justify-center text-[22px]">🌿</div>}
+          </div>
+        </div>
+      )}
+      {taskSheet && <TaskSheet info={taskSheet} onClose={() => setTaskSheet(null)} />}
+      <input ref={fileInputRef} type="file" accept="image/*" capture={canvasType === "photo" ? "environment" : undefined} onChange={handleFileChange} className="hidden" />
+
+      <style>{`
+        @keyframes bounce-plant {
+          0%   { transform: translate(-50%,-50%) scale(1); }
+          40%  { transform: translate(-50%,-50%) scale(1.15); }
+          70%  { transform: translate(-50%,-50%) scale(0.95); }
+          100% { transform: translate(-50%,-50%) scale(1); }
+        }
+      `}</style>
+    </div>
+  );
+}
+
 // ── Assigned Plants List (canvas_type = "none") ────────────────────────────────
 
 function AssignedList({ zone, allPlants }: { zone: GardenZone & { positions: ZonePosition[] }; allPlants: Plant[] }) {
@@ -829,10 +1095,11 @@ export default function GardenMapInline() {
     createZone({ data: { name, canvas_type: canvasType, facing_direction: facing } });
   };
 
-  const handlePlace  = (plantId: number, x: number, y: number) => placePlant({ zoneId: activeZone!.id, data: { plant_id: plantId, x_percent: x, y_percent: y } });
-  const handleMove   = (plantId: number, x: number, y: number) => movePlant({ zoneId: activeZone!.id, plantId, data: { x_percent: x, y_percent: y } });
-  const handleRemove = (plantId: number) => removePlant({ zoneId: activeZone!.id, plantId });
+  const handlePlace      = (plantId: number, x: number, y: number) => placePlant({ zoneId: activeZone!.id, data: { plant_id: plantId, x_percent: x, y_percent: y } });
+  const handleMove       = (plantId: number, x: number, y: number) => movePlant({ zoneId: activeZone!.id, plantId, data: { x_percent: x, y_percent: y } });
+  const handleRemove     = (plantId: number) => removePlant({ zoneId: activeZone!.id, plantId });
   const handleSaveSketch = (data: string) => { if (activeZone) updateZone({ zoneId: activeZone.id, data: { sketch_data: data } }); };
+  const handleSavePhotoUrl = (url: string) => { if (activeZone) updateZone({ zoneId: activeZone.id, data: { photo_url: url } }); };
 
   return (
     <div className="flex flex-col min-h-0">
@@ -882,6 +1149,17 @@ export default function GardenMapInline() {
       {activeZone && (() => {
         const ct = activeZone.canvasType ?? "sketch";
         if (ct === "none") return <AssignedList zone={activeZone as any} allPlants={allPlants as Plant[]} />;
+        if (ct === "photo" || ct === "plan") return (
+          <PhotoCanvas
+            key={activeZone.id}
+            zone={activeZone as any}
+            allPlants={allPlants as Plant[]}
+            onSavePhotoUrl={handleSavePhotoUrl}
+            onPlacePlant={handlePlace}
+            onMovePlant={handleMove}
+            onRemovePlant={handleRemove}
+          />
+        );
         return (
           <SketchCanvas
             key={activeZone.id}
