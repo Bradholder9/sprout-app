@@ -707,29 +707,31 @@ function SketchCanvas({
         ))}
       </div>
 
-      {/* Plant tray (edit mode) */}
-      {editMode && (
-        <div className="mx-3 mb-3 rounded-2xl border border-[#e0d8cc] bg-cream overflow-hidden" style={{ height: 120 }}>
-          {trayMapped && placedPlantIds.size >= allPlants.length && allPlants.length > 0 ? (
-            <div className="h-full flex items-center justify-center">
-              <p className="font-sans text-[12px] text-sage">Your garden is mapped 🌱</p>
-            </div>
-          ) : (
-            <div className="flex items-center gap-3 px-3 h-full overflow-x-auto scrollbar-hide">
-              {allPlants.length === 0 && (
-                <p className="font-sans text-[12px] text-sage w-full text-center">Add plants to place them on the map</p>
-              )}
+      {/* Plant tray — always visible */}
+      <div className="mx-3 mb-3 rounded-2xl border border-[#e0d8cc] bg-cream overflow-hidden" style={{ minHeight: 110 }}>
+        {allPlants.length === 0 ? (
+          <div className="h-[110px] flex items-center justify-center px-4 text-center">
+            <p className="font-sans text-[12px] text-sage">Add plants to your collection, then place them on the map</p>
+          </div>
+        ) : placedPlantIds.size >= allPlants.length ? (
+          <div className="h-[110px] flex items-center justify-center">
+            <p className="font-sans text-[12px] text-sage">All plants placed — tap a dot to see care tasks</p>
+          </div>
+        ) : (
+          <div className="flex flex-col">
+            <p className="font-sans text-[10px] text-sage px-3 pt-2 pb-1">Hold &amp; drag a plant onto the map to place it</p>
+            <div className="flex items-center gap-3 px-3 pb-3 overflow-x-auto scrollbar-hide" style={{ minHeight: 80 }}>
               {allPlants.map(plant => {
                 const isPlaced = placedPlantIds.has(plant.id);
                 return (
                   <div key={plant.id} className="shrink-0 flex flex-col items-center gap-1"
-                    style={{ opacity: 1, touchAction: "none" }}
+                    style={{ touchAction: "none" }}
                     onPointerDown={e => { e.preventDefault(); startTrayDrag(e, plant); }}
                     onPointerMove={e => { if (ghostStart.current) { const dx = Math.abs(e.clientX - ghostStart.current.x); const dy = Math.abs(e.clientY - ghostStart.current.y); if (dx > 8 || dy > 8) cancelTrayDrag(); } }}
                     onPointerUp={cancelTrayDrag}
                     onPointerCancel={cancelTrayDrag}
                   >
-                    <div className="relative w-11 h-11 rounded-full overflow-hidden border-2 border-white" style={{ boxShadow:"0 1px 4px rgba(0,0,0,0.15)", opacity: isPlaced ? 0.7 : 1 }}>
+                    <div className="relative w-11 h-11 rounded-full overflow-hidden border-2 border-white" style={{ boxShadow:"0 1px 4px rgba(0,0,0,0.15)", opacity: isPlaced ? 0.55 : 1 }}>
                       {plant.displayPhotoUrl
                         ? <img src={plant.displayPhotoUrl} alt="" className="w-full h-full object-cover" draggable={false} />
                         : <div className="w-full h-full bg-[#e4ede5] flex items-center justify-center text-[20px]">🌿</div>}
@@ -746,9 +748,9 @@ function SketchCanvas({
                 );
               })}
             </div>
-          )}
-        </div>
-      )}
+          </div>
+        )}
+      </div>
 
       {/* Ghost plant overlay */}
       {ghostPlant && (
@@ -892,29 +894,56 @@ function PhotoCanvas({
   // ── Upload prompt ──────────────────────────────────────────────────────────
   if (!zone.photoUrl) {
     return (
-      <div className="mx-3 my-4 flex flex-col items-center justify-center gap-4 rounded-2xl border-2 border-dashed border-[#c0d0c2] bg-[#f0f4ea] py-12 px-6 text-center">
-        <div className="w-14 h-14 rounded-full bg-[#e4ede5] flex items-center justify-center">
-          <Camera size={24} className="text-sage" />
+      <div className="flex flex-col">
+        <div className="mx-3 my-4 flex flex-col items-center justify-center gap-4 rounded-2xl border-2 border-dashed border-[#c0d0c2] bg-[#f0f4ea] py-10 px-6 text-center">
+          <div className="w-14 h-14 rounded-full bg-[#e4ede5] flex items-center justify-center">
+            <Camera size={24} className="text-sage" />
+          </div>
+          <div>
+            <p className="font-serif font-semibold text-[17px] text-forest mb-1">{uploadLabel}</p>
+            <p className="font-sans text-[12px] text-sage">{uploadHint}</p>
+          </div>
+          <button
+            onClick={() => fileInputRef.current?.click()}
+            disabled={isUploading}
+            className="px-6 py-3 rounded-2xl bg-terracotta text-cream font-sans text-[14px] font-semibold active:opacity-80"
+          >
+            {isUploading ? "Uploading…" : canvasType === "plan" ? "Choose file" : "Take photo / Choose from library"}
+          </button>
+          <input
+            ref={fileInputRef}
+            type="file"
+            accept="image/*"
+            capture={canvasType === "photo" ? "environment" : undefined}
+            onChange={handleFileChange}
+            className="hidden"
+          />
         </div>
-        <div>
-          <p className="font-serif font-semibold text-[17px] text-forest mb-1">{uploadLabel}</p>
-          <p className="font-sans text-[12px] text-sage">{uploadHint}</p>
+
+        {/* Plant tray — visible even before photo upload so users know they can place plants */}
+        <div className="mx-3 mb-3 rounded-2xl border border-[#e0d8cc] bg-cream overflow-hidden" style={{ minHeight: 110 }}>
+          {allPlants.length === 0 ? (
+            <div className="h-[110px] flex items-center justify-center px-4 text-center">
+              <p className="font-sans text-[12px] text-sage">Add plants to your collection, then upload a photo to place them on the map</p>
+            </div>
+          ) : (
+            <div className="flex flex-col">
+              <p className="font-sans text-[10px] text-sage px-3 pt-2 pb-1">Upload a photo above, then drag plants onto it to map your garden</p>
+              <div className="flex items-center gap-3 px-3 pb-3 overflow-x-auto scrollbar-hide" style={{ minHeight: 80 }}>
+                {(allPlants as Plant[]).map(plant => (
+                  <div key={plant.id} className="shrink-0 flex flex-col items-center gap-1 opacity-50">
+                    <div className="w-11 h-11 rounded-full overflow-hidden border-2 border-white" style={{ boxShadow:"0 1px 4px rgba(0,0,0,0.10)" }}>
+                      {plant.displayPhotoUrl ? <img src={plant.displayPhotoUrl} alt="" className="w-full h-full object-cover" /> : <div className="w-full h-full bg-[#e4ede5] flex items-center justify-center text-[20px]">🌿</div>}
+                    </div>
+                    <span className="font-sans text-[9px] text-sage text-center" style={{ maxWidth:48, overflow:"hidden", textOverflow:"ellipsis", whiteSpace:"nowrap" }}>
+                      {(plant.nickname ?? plant.commonName).slice(0, 10)}
+                    </span>
+                  </div>
+                ))}
+              </div>
+            </div>
+          )}
         </div>
-        <button
-          onClick={() => fileInputRef.current?.click()}
-          disabled={isUploading}
-          className="px-6 py-3 rounded-2xl bg-terracotta text-cream font-sans text-[14px] font-semibold active:opacity-80"
-        >
-          {isUploading ? "Uploading…" : canvasType === "plan" ? "Choose file" : "Take photo / Choose from library"}
-        </button>
-        <input
-          ref={fileInputRef}
-          type="file"
-          accept="image/*"
-          capture={canvasType === "photo" ? "environment" : undefined}
-          onChange={handleFileChange}
-          className="hidden"
-        />
       </div>
     );
   }
@@ -922,32 +951,40 @@ function PhotoCanvas({
   // ── Photo with plant placement ─────────────────────────────────────────────
   return (
     <div className="flex flex-col">
-      {/* Edit/Done + replace photo button */}
+      {/* Replace photo + rearrange toggle */}
       <div className="flex justify-between items-center px-3 py-2">
         <button onClick={() => fileInputRef.current?.click()} className="font-sans text-[11px] text-sage underline">
           {isUploading ? "Uploading…" : "Replace photo"}
         </button>
-        <button
-          onClick={() => { setEditMode(e => !e); setPendingRemoveId(null); }}
-          className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg font-sans text-[12px] font-medium"
-          style={{ background: editMode ? "#1a3a2a" : "#e4ede5", color: editMode ? "#f5f0e8" : "#1a3a2a" }}
-        >
-          {editMode ? <><Check size={12} /> Done</> : <><Pencil size={12} /> Edit</>}
-        </button>
+        {positions.length > 0 && (
+          <button
+            onClick={() => { setEditMode(e => !e); setPendingRemoveId(null); }}
+            className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg font-sans text-[12px] font-medium"
+            style={{ background: editMode ? "#1a3a2a" : "#e4ede5", color: editMode ? "#f5f0e8" : "#1a3a2a" }}
+          >
+            {editMode ? <><Check size={12} /> Done</> : <><Pencil size={12} /> Rearrange</>}
+          </button>
+        )}
       </div>
 
       {/* Canvas: photo background + plant icons */}
       <div
         ref={canvasRef}
         className="relative mx-3 rounded-2xl overflow-hidden select-none"
-        style={{ height: 400, touchAction: "none" }}
+        style={{ height: 340, touchAction: "none" }}
         onClick={() => { if (editMode) setPendingRemoveId(null); }}
         onPointerMove={onPlantDotMove}
         onPointerUp={onPlantDotUp}
       >
         <img src={zone.photoUrl} alt="" className="absolute inset-0 w-full h-full object-cover" />
-        {/* Semi-transparent overlay in edit mode */}
+        {/* Overlay in rearrange mode */}
         {editMode && <div className="absolute inset-0 bg-black/10" />}
+        {/* Drop-here hint when dragging a ghost plant */}
+        {ghostPlant && (
+          <div className="absolute inset-0 flex items-center justify-center pointer-events-none">
+            <div className="px-4 py-2 rounded-xl bg-black/50 font-sans text-[12px] text-white">Drop here to place</div>
+          </div>
+        )}
 
         {/* Plant dots */}
         {positions.map((pos, idx) => {
@@ -982,16 +1019,20 @@ function PhotoCanvas({
         })}
       </div>
 
-      {/* Plant tray (edit mode) */}
-      {editMode && (
-        <div className="mx-3 mt-2 mb-3 rounded-2xl border border-[#e0d8cc] bg-cream overflow-hidden" style={{ height: 120 }}>
-          {trayMapped && placedPlantIds.size >= allPlants.length && allPlants.length > 0 ? (
-            <div className="h-full flex items-center justify-center">
-              <p className="font-sans text-[12px] text-sage">Your garden is mapped 🌱</p>
-            </div>
-          ) : (
-            <div className="flex items-center gap-3 px-3 h-full overflow-x-auto scrollbar-hide">
-              {allPlants.length === 0 && <p className="font-sans text-[12px] text-sage w-full text-center">Add plants to place them on the map</p>}
+      {/* Plant tray — always visible so users can drag plants onto the photo */}
+      <div className="mx-3 mt-2 mb-1 rounded-2xl border border-[#e0d8cc] bg-cream overflow-hidden" style={{ minHeight: 110 }}>
+        {allPlants.length === 0 ? (
+          <div className="h-[110px] flex items-center justify-center px-4 text-center">
+            <p className="font-sans text-[12px] text-sage">Add plants to your garden first, then place them on the map</p>
+          </div>
+        ) : (
+          <div className="flex flex-col">
+            <p className="font-sans text-[10px] text-sage px-3 pt-2 pb-1">
+              {placedPlantIds.size >= allPlants.length
+                ? "All plants placed — tap a dot above to see care tasks"
+                : "Hold & drag a plant onto the photo to place it"}
+            </p>
+            <div className="flex items-center gap-3 px-3 pb-3 overflow-x-auto scrollbar-hide" style={{ minHeight: 80 }}>
               {(allPlants as Plant[]).map(plant => {
                 const isPlaced = placedPlantIds.has(plant.id);
                 return (
@@ -1000,7 +1041,7 @@ function PhotoCanvas({
                     onPointerMove={e => { if (ghostStart.current) { if (Math.abs(e.clientX - ghostStart.current.x) > 8 || Math.abs(e.clientY - ghostStart.current.y) > 8) cancelTrayDrag(); } }}
                     onPointerUp={cancelTrayDrag} onPointerCancel={cancelTrayDrag}
                   >
-                    <div className="relative w-11 h-11 rounded-full overflow-hidden border-2 border-white" style={{ boxShadow:"0 1px 4px rgba(0,0,0,0.15)", opacity: isPlaced ? 0.7 : 1 }}>
+                    <div className="relative w-11 h-11 rounded-full overflow-hidden border-2 border-white" style={{ boxShadow:"0 1px 4px rgba(0,0,0,0.15)", opacity: isPlaced ? 0.55 : 1 }}>
                       {plant.displayPhotoUrl ? <img src={plant.displayPhotoUrl} alt="" className="w-full h-full object-cover" draggable={false} /> : <div className="w-full h-full bg-[#e4ede5] flex items-center justify-center text-[20px]">🌿</div>}
                       {isPlaced && <div className="absolute bottom-0 right-0 w-4 h-4 bg-[#4caf50] rounded-full flex items-center justify-center border border-white"><Check size={8} className="text-white" /></div>}
                     </div>
@@ -1011,9 +1052,9 @@ function PhotoCanvas({
                 );
               })}
             </div>
-          )}
-        </div>
-      )}
+          </div>
+        )}
+      </div>
 
       {/* Ghost overlay + task sheet + hidden file input */}
       {ghostPlant && (
