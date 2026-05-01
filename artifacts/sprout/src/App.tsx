@@ -18,7 +18,7 @@ import PlantProfile from "@/pages/plant-profile";
 import Settings from "@/pages/settings";
 import Discover from "@/pages/discover";
 import Shopping from "@/pages/shopping";
-import GardenMap from "@/pages/garden-map";
+import { GardenMapPage } from "@/pages/garden-map";
 
 const clerkPubKey = publishableKeyFromHost(
   window.location.hostname,
@@ -190,7 +190,7 @@ function AppRouter() {
         <ProtectedRoute component={Shopping} />
       </Route>
       <Route path="/garden/map">
-        <ProtectedRoute component={GardenMap} />
+        <ProtectedRoute component={GardenMapPage} />
       </Route>
       <Route component={NotFound} />
     </Switch>

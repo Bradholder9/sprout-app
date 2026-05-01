@@ -1,381 +1,943 @@
-import { useState } from "react";
+import { useState, useRef, useEffect, useCallback } from "react";
 import { useLocation } from "wouter";
 import {
-  useGetGardenZones, useCreateGardenZone, useDeleteGardenZone,
-  usePlacePlantInZone, useRemovePlantFromZone,
+  useGetGardenZones,
+  useCreateGardenZone,
+  useUpdateGardenZone,
+  useDeleteGardenZone,
+  usePlacePlantInZone,
+  useUpdatePlantPosition,
+  useRemovePlantFromZone,
   useListPlants,
-  getListPlantsQueryKey,
+  getGetGardenZonesQueryKey,
 } from "@workspace/api-client-react";
+import type { Plant, GardenZone } from "@workspace/api-client-react";
 import { useQueryClient } from "@tanstack/react-query";
-import { ChevronLeft, Map, Plus, Trash2, Leaf, X } from "lucide-react";
+import { Plus, MoreHorizontal, Pencil, Check, X, ChevronLeft } from "lucide-react";
 import BottomNav from "@/components/BottomNav";
 
-const COMPASS_LABELS = ["N", "NE", "E", "SE", "S", "SW", "W", "NW", ""];
-const CANVAS_TYPES = [
-  { value: "none", label: "No background" },
-  { value: "photo", label: "Garden photo" },
-  { value: "grid", label: "Grid overlay" },
-];
+// ── Types ────────────────────────────────────────────────────────────────────
 
-interface PlantDot {
-  positionId?: number;
+interface BedShape {
+  id: string;
+  type: "rect" | "oval" | "thin_rect" | "corner";
+  x: number; y: number; w: number; h: number;
+  label: string;
+  color: "sage" | "terracotta" | "amber" | "forest";
+}
+interface SketchData { shapes: BedShape[] }
+
+interface ZonePosition {
   plantId: number;
-  plantName: string;
-  displayPhotoUrl?: string | null;
   xPercent: number;
   yPercent: number;
+  plant: { id: number; commonName: string; nickname: string | null; displayPhotoUrl: string | null } | null;
 }
 
-function ZoneCanvas({
-  zoneId,
-  positions,
-  onAddPlant,
-  onRemovePlant,
-}: {
-  zoneId: number;
-  positions: PlantDot[];
-  onAddPlant: (zoneId: number, x: number, y: number) => void;
-  onRemovePlant: (zoneId: number, plantId: number) => void;
+interface GhostPlant { plantId: number; name: string; photo: string | null; x: number; y: number }
+interface TaskSheetInfo {
+  plantId: number; name: string; photo: string | null;
+  tasks: { type: string; title: string; detail?: string }[];
+}
+
+// ── Constants ─────────────────────────────────────────────────────────────────
+
+const PRESET_NAMES = ["Backyard","Patio","Front garden","Back garden","Veggie plot","Raised bed","Herb garden","Indoors"];
+const FACING_OPTIONS = [
+  { value:"north", label:"↑ North" },
+  { value:"south", label:"↓ South" },
+  { value:"east",  label:"← East"  },
+  { value:"west",  label:"→ West"  },
+  { value:"mixed", label:"Mixed / Not sure" },
+];
+const BED_COLORS = {
+  sage:       { fill:"rgba(138,171,140,0.12)", border:"rgba(138,171,140,0.5)",  text:"#8aab8c" },
+  terracotta: { fill:"rgba(196,98,45,0.10)",   border:"rgba(196,98,45,0.45)",   text:"#c4622d" },
+  amber:      { fill:"rgba(212,168,83,0.12)",  border:"rgba(212,168,83,0.5)",   text:"#d4a853" },
+  forest:     { fill:"rgba(26,58,42,0.08)",    border:"rgba(26,58,42,0.35)",    text:"#1a3a2a" },
+};
+const HEALTH_COLORS = { green:"#4caf50", amber:"#ff9800", red:"#f44336" };
+
+// ── Utilities ─────────────────────────────────────────────────────────────────
+
+const uid = () => Math.random().toString(36).slice(2, 8);
+
+function parseSketch(raw: string | null | undefined): BedShape[] {
+  try { return raw ? (JSON.parse(raw) as SketchData).shapes ?? [] : []; }
+  catch { return []; }
+}
+
+function getSeasonalBg(): string {
+  const m = new Date().getMonth() + 1;
+  if (m >= 3 && m <= 5) return "#f0f4ea";
+  if (m >= 6 && m <= 8) return "#f4ede0";
+  if (m >= 9 && m <= 11) return "#f5e8d4";
+  return "#eff0f2";
+}
+
+function getHealth(plant: Plant): "green" | "amber" | "red" {
+  const task = plant.nextTask;
+  if (!task?.dueDate) return "green";
+  const today = new Date().toISOString().split("T")[0];
+  if (task.dueDate < today) return "red";
+  if (task.dueDate === today) return "amber";
+  return "green";
+}
+
+function taskIcon(type: string) {
+  if (type === "watering")    return "💧";
+  if (type === "fertilizing") return "🌿";
+  if (type === "pruning")     return "✂️";
+  return "📅";
+}
+
+// ── Zone Wizard ───────────────────────────────────────────────────────────────
+
+function ZoneWizard({ onComplete, onCancel }: {
+  onComplete: (name: string, canvasType: string, facing: string) => void;
+  onCancel: () => void;
 }) {
-  const [adding, setAdding] = useState(false);
-
-  const handleCanvasClick = (e: React.MouseEvent<HTMLDivElement>) => {
-    if (!adding) return;
-    const rect = e.currentTarget.getBoundingClientRect();
-    const x = ((e.clientX - rect.left) / rect.width) * 100;
-    const y = ((e.clientY - rect.top) / rect.height) * 100;
-    onAddPlant(zoneId, Math.round(x), Math.round(y));
-    setAdding(false);
-  };
+  const [step, setStep]     = useState<1|2|3>(1);
+  const [name, setName]     = useState("");
+  const [canvas, setCanvas] = useState("sketch");
+  const [facing, setFacing] = useState("mixed");
 
   return (
-    <div className="relative w-full rounded-2xl overflow-hidden border border-border-color" style={{ paddingBottom: "60%" }}>
-      {/* Background */}
+    <div className="fixed inset-0 z-50 flex flex-col justify-end bg-black/40" onClick={onCancel}>
       <div
-        className={`absolute inset-0 ${adding ? "cursor-crosshair" : "cursor-default"}`}
-        style={{ background: "repeating-linear-gradient(0deg, transparent, transparent 19px, #c0d4c0 19px, #c0d4c0 20px), repeating-linear-gradient(90deg, transparent, transparent 19px, #c0d4c0 19px, #c0d4c0 20px), #e8f0e8" }}
-        onClick={handleCanvasClick}
+        className="bg-[#faf6ef] rounded-t-3xl px-5 pt-5 pb-10 max-w-[480px] w-full mx-auto"
+        style={{ minHeight: "55vh" }}
+        onClick={e => e.stopPropagation()}
       >
-        {/* Plant dots */}
-        {positions.map((dot) => (
-          <div
-            key={dot.plantId}
-            className="absolute"
-            style={{ left: `${dot.xPercent}%`, top: `${dot.yPercent}%`, transform: "translate(-50%, -50%)" }}
-          >
-            <div className="relative group">
-              <div
-                className="w-8 h-8 rounded-full border-2 border-white shadow-md overflow-hidden bg-sage-light"
-                title={dot.plantName}
-              >
-                {dot.displayPhotoUrl ? (
-                  <img src={dot.displayPhotoUrl} alt={dot.plantName} className="w-full h-full object-cover" />
-                ) : (
-                  <div className="w-full h-full flex items-center justify-center">
-                    <Leaf size={14} className="text-sage" />
-                  </div>
-                )}
-              </div>
-              {/* Tooltip + remove */}
-              <div className="absolute bottom-full left-1/2 -translate-x-1/2 mb-1 opacity-0 group-hover:opacity-100 transition-opacity pointer-events-none group-hover:pointer-events-auto z-10">
-                <div className="bg-forest text-cream rounded-lg px-2 py-1 text-[10px] font-sans whitespace-nowrap flex items-center gap-1.5 shadow">
-                  {dot.plantName}
-                  <button
-                    className="pointer-events-auto"
-                    onClick={(e) => { e.stopPropagation(); onRemovePlant(zoneId, dot.plantId); }}
-                  >
-                    <X size={10} className="text-cream/70 hover:text-cream" />
-                  </button>
-                </div>
-              </div>
+        {/* Handle */}
+        <div className="w-9 h-1 bg-[#e0d8cc] rounded-full mx-auto mb-5" />
+
+        {step === 1 && (
+          <>
+            <p className="font-serif font-semibold text-[20px] text-forest mb-1">What do you call this area?</p>
+            <p className="font-sans text-[14px] text-sage mb-4">You can have multiple zones — one per bed, area, or space.</p>
+            <input
+              autoFocus
+              value={name}
+              onChange={e => setName(e.target.value)}
+              placeholder="e.g. Backyard, Patio, Front border, Veggie plot"
+              className="w-full px-4 py-3 rounded-xl border border-[#e0d8cc] bg-cream font-sans text-[14px] text-forest outline-none focus:border-forest mb-4"
+            />
+            <div className="flex gap-2 overflow-x-auto pb-2 scrollbar-hide mb-6">
+              {PRESET_NAMES.map(p => (
+                <button
+                  key={p}
+                  onClick={() => setName(p)}
+                  className="shrink-0 px-3 py-1.5 rounded-full bg-cream border border-forest font-sans text-[12px] font-medium text-forest"
+                >
+                  {p}
+                </button>
+              ))}
             </div>
-          </div>
-        ))}
-
-        {/* Empty state */}
-        {positions.length === 0 && !adding && (
-          <div className="absolute inset-0 flex items-center justify-center pointer-events-none">
-            <p className="font-sans text-[12px] text-sage opacity-60">Tap "Place Plant" then tap to position</p>
-          </div>
-        )}
-
-        {adding && (
-          <div className="absolute inset-0 flex items-center justify-center pointer-events-none">
-            <p className="font-sans text-[12px] text-forest bg-white/70 px-3 py-1.5 rounded-full">
-              Tap anywhere to place the plant
-            </p>
-          </div>
-        )}
-      </div>
-
-      {/* Place button */}
-      <div className="absolute bottom-3 right-3">
-        <button
-          onClick={(e) => { e.stopPropagation(); setAdding(v => !v); }}
-          className={`flex items-center gap-1.5 px-3 py-1.5 rounded-full font-sans text-[11px] font-medium shadow transition-colors ${
-            adding ? "bg-terracotta text-cream" : "bg-forest text-cream"
-          }`}
-        >
-          {adding ? <X size={12} /> : <Plus size={12} />}
-          {adding ? "Cancel" : "Place Plant"}
-        </button>
-      </div>
-    </div>
-  );
-}
-
-interface PlantPickerModalProps {
-  plants: Array<{ id: number; commonName: string; nickname?: string | null; displayPhotoUrl?: string | null }>;
-  onSelect: (plantId: number) => void;
-  onClose: () => void;
-}
-
-function PlantPickerModal({ plants, onSelect, onClose }: PlantPickerModalProps) {
-  return (
-    <div className="fixed inset-0 bg-black/40 z-50 flex items-end" onClick={onClose}>
-      <div
-        className="bg-cream w-full max-w-[480px] mx-auto rounded-t-3xl p-5 max-h-[70vh] overflow-y-auto"
-        onClick={(e) => e.stopPropagation()}
-      >
-        <div className="flex items-center justify-between mb-4">
-          <p className="font-serif font-semibold text-lg text-forest">Choose a plant</p>
-          <button onClick={onClose}><X size={20} className="text-sage" /></button>
-        </div>
-        <div className="flex flex-col gap-2">
-          {plants.map((p) => (
             <button
-              key={p.id}
-              onClick={() => onSelect(p.id)}
-              className="flex items-center gap-3 p-3 rounded-2xl bg-parchment border border-border-color active:scale-[0.98] transition-transform text-left"
+              disabled={!name.trim()}
+              onClick={() => setStep(2)}
+              className="w-full py-3.5 rounded-2xl font-sans text-[15px] font-semibold text-cream transition-opacity"
+              style={{ background: name.trim() ? "#c4622d" : "#e0d8cc" }}
             >
-              <div className="w-10 h-10 rounded-full overflow-hidden bg-sage-light shrink-0">
-                {p.displayPhotoUrl ? (
-                  <img src={p.displayPhotoUrl} alt={p.commonName} className="w-full h-full object-cover" />
-                ) : (
-                  <div className="w-full h-full flex items-center justify-center">
-                    <Leaf size={16} className="text-sage" />
-                  </div>
-                )}
+              Next →
+            </button>
+          </>
+        )}
+
+        {step === 2 && (
+          <>
+            <p className="font-serif font-semibold text-[20px] text-forest mb-1">
+              How should we map your {name}?
+            </p>
+            <p className="font-sans text-[13px] text-sage mb-4">Pick what works best — you can change this later</p>
+
+            {/* Recommended large card */}
+            <button
+              onClick={() => { setCanvas("sketch"); setStep(3); }}
+              className="relative w-full flex items-center gap-3 px-4 mb-2 rounded-xl border-[1.5px] border-forest text-left active:opacity-80"
+              style={{ background:"#e4ede5", height:"90px" }}
+            >
+              <span className="text-[22px]">✏️</span>
+              <div className="flex-1">
+                <p className="font-sans font-semibold text-[14px] text-forest">Draw a simple map</p>
+                <p className="font-sans text-[11px] text-sage leading-snug">Place bed shapes on a blank canvas. Works for any garden — even with tree cover or if your garden is new.</p>
               </div>
+              <span className="absolute top-2 right-2 px-1.5 py-0.5 rounded-full bg-forest text-cream font-sans text-[9px]">Recommended</span>
+            </button>
+
+            <button
+              onClick={() => { setCanvas("photo"); setStep(3); }}
+              className="w-full flex items-center gap-3 px-4 mb-1 rounded-xl border border-[#e0d8cc] bg-white text-left active:opacity-80"
+              style={{ height:"72px" }}
+            >
+              <span className="text-[18px]">📷</span>
               <div>
-                <p className="font-sans font-medium text-sm text-forest">{p.nickname ?? p.commonName}</p>
-                {p.nickname && <p className="font-sans text-[11px] text-sage">{p.commonName}</p>}
+                <p className="font-sans font-medium text-[13px] text-forest">Take a photo of this area</p>
+                <p className="font-sans text-[11px] text-sage">Good for raised beds, patios and containers.</p>
               </div>
             </button>
-          ))}
-        </div>
-      </div>
-    </div>
-  );
-}
+            <p className="font-sans text-[10px] text-sage italic px-1 mb-2">
+              Tip: Some users take a screenshot of Google Maps satellite view if their garden is visible from above.
+            </p>
 
-export default function GardenMap() {
-  const [, navigate] = useLocation();
-  const queryClient = useQueryClient();
-  const [showNewZone, setShowNewZone] = useState(false);
-  const [newZoneName, setNewZoneName] = useState("");
-  const [pendingPlacement, setPendingPlacement] = useState<{ zoneId: number; x: number; y: number } | null>(null);
+            <button
+              onClick={() => { setCanvas("plan"); setStep(3); }}
+              className="w-full flex items-center gap-3 px-4 mb-3 rounded-xl border border-[#e0d8cc] bg-white text-left active:opacity-80"
+              style={{ height:"72px" }}
+            >
+              <span className="text-[18px]">🗺️</span>
+              <div>
+                <p className="font-sans font-medium text-[13px] text-forest">Upload a plan or sketch</p>
+                <p className="font-sans text-[11px] text-sage">Have a garden layout already? Upload it as your canvas.</p>
+              </div>
+            </button>
 
-  const { data: zones, isLoading } = useGetGardenZones();
-  const { data: plants } = useListPlants({}, { query: { queryKey: getListPlantsQueryKey({}) } });
-  const { mutate: createZone } = useCreateGardenZone();
-  const { mutate: deleteZone } = useDeleteGardenZone();
-  const { mutate: placeInZone } = usePlacePlantInZone();
-  const { mutate: removePlant } = useRemovePlantFromZone();
+            <button onClick={() => { setCanvas("none"); setStep(3); }} className="w-full text-center py-2">
+              <span className="font-sans text-[12px] text-sage">Skip the map — just assign plants to this zone →</span>
+            </button>
+          </>
+        )}
 
-  const handleCreateZone = () => {
-    if (!newZoneName.trim()) return;
-    createZone(
-      { data: { name: newZoneName.trim() } },
-      {
-        onSuccess: () => {
-          queryClient.invalidateQueries({ queryKey: ["getGardenZones"] });
-          setNewZoneName("");
-          setShowNewZone(false);
-        },
-      }
-    );
-  };
-
-  const handleDeleteZone = (zoneId: number) => {
-    if (!window.confirm("Remove this zone?")) return;
-    deleteZone(
-      { zoneId },
-      { onSuccess: () => queryClient.invalidateQueries({ queryKey: ["getGardenZones"] }) }
-    );
-  };
-
-  const handleAddPlantToCanvas = (zoneId: number, x: number, y: number) => {
-    setPendingPlacement({ zoneId, x, y });
-  };
-
-  const handlePlantSelected = (plantId: number) => {
-    if (!pendingPlacement) return;
-    placeInZone(
-      {
-        zoneId: pendingPlacement.zoneId,
-        data: { plant_id: plantId, x_percent: pendingPlacement.x, y_percent: pendingPlacement.y },
-      },
-      {
-        onSuccess: () => {
-          queryClient.invalidateQueries({ queryKey: ["getGardenZones"] });
-          setPendingPlacement(null);
-        },
-      }
-    );
-  };
-
-  const handleRemovePlant = (zoneId: number, plantId: number) => {
-    removePlant(
-      { zoneId, plantId },
-      { onSuccess: () => queryClient.invalidateQueries({ queryKey: ["getGardenZones"] }) }
-    );
-  };
-
-  const plantsList = (plants ?? []).map(p => ({
-    id: p.id,
-    commonName: p.commonName,
-    nickname: p.nickname,
-    displayPhotoUrl: p.displayPhotoUrl,
-  }));
-
-  type ZoneWithPositions = {
-    id: number;
-    name: string;
-    canvasType?: string | null;
-    facingDirection?: string | null;
-    positions?: Array<{
-      plantId?: number;
-      xPercent?: number;
-      yPercent?: number;
-      plant?: { id: number; commonName: string; nickname?: string | null; displayPhotoUrl?: string | null } | null;
-    }>;
-  };
-
-  return (
-    <div className="min-h-[100dvh] bg-cream pb-20 max-w-[480px] mx-auto">
-      {/* Header */}
-      <div className="flex items-center gap-3 px-5 pt-6 pb-4">
-        <button onClick={() => navigate("/garden")} data-testid="back-button">
-          <ChevronLeft size={24} className="text-forest" />
-        </button>
-        <div className="flex-1">
-          <h1 className="font-serif font-semibold text-[24px] text-forest">Garden Map</h1>
-          <p className="font-sans text-[12px] text-sage">{(zones ?? []).length} zone{(zones ?? []).length !== 1 ? "s" : ""}</p>
-        </div>
-        <Map size={22} className="text-sage shrink-0" />
-      </div>
-
-      <div className="px-5">
-        {isLoading ? (
-          <div className="flex flex-col gap-4">
-            {[1, 2].map((i) => <div key={i} className="h-48 bg-parchment rounded-2xl animate-pulse" />)}
-          </div>
-        ) : (
+        {step === 3 && (
           <>
-            {/* Zones */}
-            {(zones as ZoneWithPositions[] ?? []).map((zone) => {
-              const dots: PlantDot[] = (zone.positions ?? [])
-                .filter(p => p.plantId && p.xPercent != null && p.yPercent != null)
-                .map(p => ({
-                  plantId: p.plantId!,
-                  plantName: p.plant?.nickname ?? p.plant?.commonName ?? "Plant",
-                  displayPhotoUrl: p.plant?.displayPhotoUrl,
-                  xPercent: p.xPercent!,
-                  yPercent: p.yPercent!,
-                }));
-
-              return (
-                <div key={zone.id} className="mb-5">
-                  <div className="flex items-center justify-between mb-2">
-                    <div>
-                      <h2 className="font-serif font-medium text-[17px] text-forest">{zone.name}</h2>
-                      {zone.facingDirection && (
-                        <p className="font-sans text-[11px] text-sage">Facing {zone.facingDirection}</p>
-                      )}
-                    </div>
-                    <button
-                      onClick={() => handleDeleteZone(zone.id)}
-                      className="p-2 text-sage active:text-terracotta transition-colors"
-                    >
-                      <Trash2 size={16} />
-                    </button>
-                  </div>
-                  <ZoneCanvas
-                    zoneId={zone.id}
-                    positions={dots}
-                    onAddPlant={handleAddPlantToCanvas}
-                    onRemovePlant={handleRemovePlant}
-                  />
-                </div>
-              );
-            })}
-
-            {/* Empty state */}
-            {(!zones || zones.length === 0) && !showNewZone && (
-              <div className="flex flex-col items-center text-center gap-4 py-12">
-                <div className="w-16 h-16 rounded-full bg-[#e8f0e8] flex items-center justify-center">
-                  <Map size={28} className="text-sage" />
-                </div>
-                <div>
-                  <p className="font-serif font-medium text-lg text-forest">No zones yet</p>
-                  <p className="font-sans text-sm text-sage mt-1">
-                    Create zones for different areas — front garden, balcony, greenhouse.
-                  </p>
-                </div>
-              </div>
-            )}
-
-            {/* Add zone form */}
-            {showNewZone ? (
-              <div className="bg-parchment border border-border-color rounded-2xl p-4 mb-4">
-                <p className="font-serif font-medium text-base text-forest mb-3">New zone</p>
-                <input
-                  type="text"
-                  value={newZoneName}
-                  onChange={(e) => setNewZoneName(e.target.value)}
-                  placeholder="e.g. Front garden, Balcony, Greenhouse"
-                  className="w-full px-4 py-3 rounded-xl border border-border-color font-sans text-sm text-forest placeholder:text-sage bg-cream focus:outline-none focus:border-sage"
-                  autoFocus
-                  onKeyDown={(e) => e.key === "Enter" && handleCreateZone()}
-                />
-                <div className="flex gap-2 mt-3">
-                  <button
-                    onClick={handleCreateZone}
-                    className="flex-1 py-2.5 rounded-full bg-forest text-cream font-sans text-sm font-medium"
-                  >
-                    Create Zone
-                  </button>
-                  <button
-                    onClick={() => { setShowNewZone(false); setNewZoneName(""); }}
-                    className="py-2.5 px-4 rounded-full border border-border-color text-sage font-sans text-sm"
-                  >
-                    Cancel
-                  </button>
-                </div>
-              </div>
-            ) : (
-              <button
-                onClick={() => setShowNewZone(true)}
-                className="w-full py-3 rounded-2xl border-2 border-dashed border-sage flex items-center justify-center gap-2 font-sans text-sm text-sage active:opacity-70 transition-opacity"
-              >
-                <Plus size={16} />
-                Add Zone
-              </button>
-            )}
+            <p className="font-serif font-semibold text-[20px] text-forest mb-1">
+              Which direction does {name} face?
+            </p>
+            <p className="font-sans text-[13px] text-sage mb-5">Helps us give better planting advice</p>
+            <div className="flex flex-wrap gap-2 mb-8">
+              {FACING_OPTIONS.map(o => (
+                <button
+                  key={o.value}
+                  onClick={() => setFacing(o.value)}
+                  className="px-4 py-2 rounded-full font-sans font-medium text-[12px] transition-colors"
+                  style={facing === o.value
+                    ? { background:"#1a3a2a", color:"#f5f0e8" }
+                    : { background:"#f5f0e8", border:"1px solid #e0d8cc", color:"#8aab8c" }}
+                >
+                  {o.label}
+                </button>
+              ))}
+            </div>
+            <button
+              onClick={() => onComplete(name.trim(), canvas, facing)}
+              className="w-full py-3.5 rounded-2xl bg-terracotta font-sans text-[15px] font-semibold text-cream"
+            >
+              Create zone →
+            </button>
           </>
         )}
       </div>
+    </div>
+  );
+}
 
-      {/* Plant picker modal */}
-      {pendingPlacement && (
-        <PlantPickerModal
-          plants={plantsList}
-          onSelect={handlePlantSelected}
-          onClose={() => setPendingPlacement(null)}
-        />
+// ── Zone Menu Sheet ────────────────────────────────────────────────────────────
+
+function ZoneMenuSheet({ zone, onClose, onRename, onChangeType, onChangeFacing, onDelete }: {
+  zone: GardenZone;
+  onClose: () => void;
+  onRename: (name: string) => void;
+  onChangeType: (type: string) => void;
+  onChangeFacing: (dir: string) => void;
+  onDelete: () => void;
+}) {
+  const [renameVal, setRenameVal] = useState(zone.name);
+  const [subMenu, setSubMenu]     = useState<"rename"|"type"|"facing"|null>(null);
+
+  return (
+    <div className="fixed inset-0 z-50 flex flex-col justify-end bg-black/40" onClick={onClose}>
+      <div className="bg-[#faf6ef] rounded-t-3xl px-5 pt-5 pb-10 max-w-[480px] w-full mx-auto" onClick={e => e.stopPropagation()}>
+        <div className="w-9 h-1 bg-[#e0d8cc] rounded-full mx-auto mb-5" />
+        <p className="font-serif font-semibold text-[18px] text-forest mb-4 text-center">{zone.name}</p>
+
+        {!subMenu && (
+          <div className="flex flex-col gap-2">
+            {[
+              { label:"Rename zone", action:() => setSubMenu("rename") },
+              { label:"Change canvas type", action:() => setSubMenu("type") },
+              { label:"Edit facing direction", action:() => setSubMenu("facing") },
+            ].map(({ label, action }) => (
+              <button key={label} onClick={action}
+                className="w-full py-3.5 rounded-2xl bg-[#f0ece5] font-sans text-[14px] font-medium text-forest text-left px-4">
+                {label}
+              </button>
+            ))}
+            <button onClick={onDelete}
+              className="w-full py-3.5 rounded-2xl bg-[#fff0ee] font-sans text-[14px] font-medium text-red-600 text-left px-4 mt-1">
+              Delete zone
+            </button>
+          </div>
+        )}
+
+        {subMenu === "rename" && (
+          <div>
+            <input value={renameVal} onChange={e => setRenameVal(e.target.value)}
+              className="w-full px-4 py-3 rounded-xl border border-[#e0d8cc] bg-cream font-sans text-[14px] text-forest outline-none focus:border-forest mb-4" />
+            <button onClick={() => { onRename(renameVal); onClose(); }}
+              className="w-full py-3 rounded-2xl bg-forest text-cream font-sans text-[14px] font-semibold">Save</button>
+          </div>
+        )}
+
+        {subMenu === "type" && (
+          <div className="flex flex-col gap-2">
+            {[["sketch","✏️ Draw a simple map"],["photo","📷 Take a photo"],["plan","🗺️ Upload a plan"],["none","📋 Just assign plants"]].map(([val,label]) => (
+              <button key={val} onClick={() => { onChangeType(val); onClose(); }}
+                className={`w-full py-3 rounded-2xl font-sans text-[14px] text-left px-4 ${zone.canvasType === val ? "bg-forest text-cream" : "bg-[#f0ece5] text-forest"}`}>
+                {label}
+              </button>
+            ))}
+          </div>
+        )}
+
+        {subMenu === "facing" && (
+          <div className="flex flex-wrap gap-2">
+            {FACING_OPTIONS.map(o => (
+              <button key={o.value} onClick={() => { onChangeFacing(o.value); onClose(); }}
+                className="px-4 py-2 rounded-full font-sans font-medium text-[12px]"
+                style={zone.facingDirection === o.value
+                  ? { background:"#1a3a2a", color:"#f5f0e8" }
+                  : { background:"#f5f0e8", border:"1px solid #e0d8cc", color:"#8aab8c" }}>
+                {o.label}
+              </button>
+            ))}
+          </div>
+        )}
+      </div>
+    </div>
+  );
+}
+
+// ── Task Bottom Sheet ──────────────────────────────────────────────────────────
+
+function TaskSheet({ info, onClose }: { info: TaskSheetInfo; onClose: () => void }) {
+  const [, navigate] = useLocation();
+  return (
+    <div className="fixed inset-0 z-50 flex flex-col justify-end bg-black/30" onClick={onClose}>
+      <div className="bg-[#faf6ef] rounded-t-[20px] px-5 pt-4 pb-10 max-w-[480px] w-full mx-auto" onClick={e => e.stopPropagation()}>
+        <div className="w-9 h-1 bg-[#e0d8cc] rounded-full mx-auto mb-4" />
+        <div className="flex items-center gap-3 mb-3">
+          <div className="w-11 h-11 rounded-full overflow-hidden border-2 border-white shrink-0" style={{ boxShadow:"0 2px 8px rgba(0,0,0,0.2)" }}>
+            {info.photo ? <img src={info.photo} alt="" className="w-full h-full object-cover" /> : <div className="w-full h-full bg-[#e4ede5] flex items-center justify-center text-[20px]">🌿</div>}
+          </div>
+          <p className="font-serif font-medium text-[20px] text-[#1c3a28]">{info.name}</p>
+        </div>
+        {info.tasks.length === 0 ? (
+          <p className="font-sans text-[13px] text-sage italic text-center py-4">Nothing due today — all good ✓</p>
+        ) : (
+          <div className="flex flex-col gap-2 mb-4">
+            {info.tasks.slice(0, 2).map((t, i) => (
+              <div key={i} className="flex items-center gap-3 py-2">
+                <div className="w-[30px] h-[30px] rounded-xl bg-[#e4ede5] flex items-center justify-center text-[16px] shrink-0">{taskIcon(t.type)}</div>
+                <div>
+                  <p className="font-sans font-medium text-[13px] text-forest">{t.title}</p>
+                  {t.detail && <p className="font-sans text-[11px] text-sage truncate">{t.detail}</p>}
+                </div>
+              </div>
+            ))}
+          </div>
+        )}
+        <button
+          onClick={() => { onClose(); navigate(`/plant/${info.plantId}`); }}
+          className="w-full py-3 rounded-2xl bg-terracotta text-cream font-sans text-[14px] font-semibold mt-2"
+        >
+          View full profile →
+        </button>
+      </div>
+    </div>
+  );
+}
+
+// ── Bed Shape Toolbar Icon ─────────────────────────────────────────────────────
+
+function ShapeIcon({ type }: { type: BedShape["type"] }) {
+  const fill = "rgba(138,171,140,0.3)";
+  const stroke = "#8aab8c";
+  if (type === "rect")      return <svg width="42" height="26" viewBox="0 0 42 26"><rect x="1" y="1" width="40" height="24" rx="3" fill={fill} stroke={stroke} strokeWidth="1.5"/></svg>;
+  if (type === "oval")      return <svg width="42" height="26" viewBox="0 0 42 26"><ellipse cx="21" cy="13" rx="20" ry="12" fill={fill} stroke={stroke} strokeWidth="1.5"/></svg>;
+  if (type === "thin_rect") return <svg width="42" height="26" viewBox="0 0 42 26"><rect x="1" y="8" width="40" height="10" rx="2" fill={fill} stroke={stroke} strokeWidth="1.5"/></svg>;
+  return (
+    <svg width="42" height="26" viewBox="0 0 42 26">
+      <path d="M1 1h24v10h16v14H1z" fill={fill} stroke={stroke} strokeWidth="1.5" strokeLinejoin="round"/>
+    </svg>
+  );
+}
+
+// ── Sketch Canvas ──────────────────────────────────────────────────────────────
+
+function SketchCanvas({
+  zone, allPlants, onSaveSketch, onPlacePlant, onMovePlant, onRemovePlant,
+}: {
+  zone: GardenZone & { positions: ZonePosition[] };
+  allPlants: Plant[];
+  onSaveSketch: (data: string) => void;
+  onPlacePlant: (plantId: number, x: number, y: number) => void;
+  onMovePlant: (plantId: number, x: number, y: number) => void;
+  onRemovePlant: (plantId: number) => void;
+}) {
+  const [shapes, setShapes]             = useState<BedShape[]>(() => parseSketch(zone.sketchData));
+  const [selectedId, setSelectedId]     = useState<string | null>(null);
+  const [editMode, setEditMode]         = useState(false);
+  const [ghostPlant, setGhostPlant]     = useState<GhostPlant | null>(null);
+  const [taskSheet, setTaskSheet]       = useState<TaskSheetInfo | null>(null);
+  const [bouncing, setBouncing]         = useState(false);
+  const [trayMapped, setTrayMapped]     = useState(false);
+  const [pendingRemoveId, setPendingRemoveId] = useState<number | null>(null);
+
+  const canvasRef   = useRef<HTMLDivElement>(null);
+  const dragRef     = useRef<{
+    type: "shape" | "resize" | "plant";
+    id: string | number;
+    handle?: string;
+    startCX: number; startCY: number;
+    startX: number; startY: number;
+    startW?: number; startH?: number;
+  } | null>(null);
+  const lpTimer     = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+  const ghostStart  = useRef<{ x: number; y: number } | null>(null);
+  const saveTimer   = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+
+  const positions = zone.positions as ZonePosition[];
+  const placedPlantIds = new Set(positions.map(p => p.plantId));
+  const canvasH = 400;
+
+  const seasonBg = getSeasonalBg();
+  const gridBg = `linear-gradient(to right, rgba(28,58,40,0.1) 1px, transparent 1px), linear-gradient(to bottom, rgba(28,58,40,0.1) 1px, transparent 1px), ${seasonBg}`;
+
+  // Debounced sketch save
+  const triggerSave = useCallback((next: BedShape[]) => {
+    clearTimeout(saveTimer.current);
+    saveTimer.current = setTimeout(() => {
+      onSaveSketch(JSON.stringify({ shapes: next }));
+    }, 900);
+  }, [onSaveSketch]);
+
+  const mutateShapes = (updater: (prev: BedShape[]) => BedShape[]) => {
+    setShapes(prev => {
+      const next = updater(prev);
+      triggerSave(next);
+      return next;
+    });
+  };
+
+  // Add bed shape
+  const addShape = (type: BedShape["type"]) => {
+    const defaults: Record<BedShape["type"], { w: number; h: number }> = {
+      rect: { w: 38, h: 28 }, oval: { w: 34, h: 24 }, thin_rect: { w: 55, h: 14 }, corner: { w: 42, h: 34 },
+    };
+    const { w, h } = defaults[type];
+    const shape: BedShape = { id: uid(), type, x: 50 - w / 2, y: 50 - h / 2, w, h, label: "", color: "sage" };
+    mutateShapes(prev => [...prev, shape]);
+    setSelectedId(shape.id);
+  };
+
+  // Pointer helpers for canvas coordinate conversion
+  const pct = (px: number, dim: number) => (px / dim) * 100;
+
+  // ── Shape pointer events ────────────────────────────────────────────────────
+
+  const onShapeDown = (e: React.PointerEvent, shape: BedShape) => {
+    if (!editMode) return;
+    e.stopPropagation();
+    if (selectedId !== shape.id) { setSelectedId(shape.id); return; }
+    const rect = canvasRef.current!.getBoundingClientRect();
+    dragRef.current = { type: "shape", id: shape.id, startCX: e.clientX, startCY: e.clientY, startX: shape.x, startY: shape.y };
+    (e.currentTarget as Element).setPointerCapture(e.pointerId);
+  };
+
+  const onHandleDown = (e: React.PointerEvent, shape: BedShape, handle: string) => {
+    if (!editMode) return;
+    e.stopPropagation();
+    dragRef.current = { type: "resize", id: shape.id, handle, startCX: e.clientX, startCY: e.clientY, startX: shape.x, startY: shape.y, startW: shape.w, startH: shape.h };
+    (e.currentTarget as Element).setPointerCapture(e.pointerId);
+  };
+
+  const onPointerMove = (e: React.PointerEvent) => {
+    const dr = dragRef.current;
+    if (!dr || !canvasRef.current) return;
+    const rect = canvasRef.current.getBoundingClientRect();
+    const dx = pct(e.clientX - dr.startCX, rect.width);
+    const dy = pct(e.clientY - dr.startCY, rect.height);
+
+    if (dr.type === "shape") {
+      mutateShapes(prev => prev.map(s => s.id === dr.id
+        ? { ...s, x: Math.max(0, Math.min(100 - s.w, dr.startX + dx)), y: Math.max(0, Math.min(100 - s.h, dr.startY + dy)) }
+        : s));
+    } else if (dr.type === "resize") {
+      const handle = dr.handle!;
+      mutateShapes(prev => prev.map(s => {
+        if (s.id !== dr.id) return s;
+        let { x, y, w, h } = { x: dr.startX, y: dr.startY, w: dr.startW!, h: dr.startH! };
+        if (handle.includes("r")) w = Math.max(8, w + dx);
+        if (handle.includes("l")) { x = dr.startX + dx; w = Math.max(8, dr.startW! - dx); }
+        if (handle.includes("b")) h = Math.max(8, h + dy);
+        if (handle.includes("t")) { y = dr.startY + dy; h = Math.max(8, dr.startH! - dy); }
+        return { ...s, x, y, w, h };
+      }));
+    } else if (dr.type === "plant") {
+      // Plant moves handled by ghost overlay via window listeners
+    }
+  };
+
+  const onPointerUp = (e: React.PointerEvent) => {
+    dragRef.current = null;
+  };
+
+  const onCanvasClick = (e: React.MouseEvent) => {
+    if (editMode) { setSelectedId(null); setPendingRemoveId(null); }
+  };
+
+  // ── Plant dot pointer events ────────────────────────────────────────────────
+
+  const onPlantDotDown = (e: React.PointerEvent, pos: ZonePosition) => {
+    e.stopPropagation();
+    if (!editMode) return;
+    const rect = canvasRef.current!.getBoundingClientRect();
+    dragRef.current = { type: "plant", id: pos.plantId, startCX: e.clientX, startCY: e.clientY, startX: pos.xPercent, startY: pos.yPercent };
+    (e.currentTarget as Element).setPointerCapture(e.pointerId);
+    // Show remove button after 300ms hold without move
+    lpTimer.current = setTimeout(() => setPendingRemoveId(pos.plantId), 300);
+  };
+
+  const onPlantDotMove = (e: React.PointerEvent) => {
+    const dr = dragRef.current;
+    if (!dr || dr.type !== "plant" || !canvasRef.current) return;
+    clearTimeout(lpTimer.current);
+    setPendingRemoveId(null);
+    const rect = canvasRef.current.getBoundingClientRect();
+    const newX = Math.max(2, Math.min(98, dr.startX + pct(e.clientX - dr.startCX, rect.width)));
+    const newY = Math.max(2, Math.min(98, dr.startY + pct(e.clientY - dr.startCY, rect.height)));
+    onMovePlant(dr.id as number, Math.round(newX), Math.round(newY));
+  };
+
+  const onPlantDotUp = (e: React.PointerEvent, pos: ZonePosition) => {
+    clearTimeout(lpTimer.current);
+    dragRef.current = null;
+  };
+
+  const onPlantDotTap = (pos: ZonePosition) => {
+    if (editMode) return;
+    const plant = allPlants.find(p => p.id === pos.plantId);
+    const tasks = plant?.nextTask ? [{ type: plant.nextTask.taskType, title: plant.nextTask.taskTitle }] : [];
+    setTaskSheet({ plantId: pos.plantId, name: pos.plant?.nickname ?? pos.plant?.commonName ?? "Plant", photo: pos.plant?.displayPhotoUrl ?? null, tasks });
+  };
+
+  // ── Tray drag (ghost) ───────────────────────────────────────────────────────
+
+  const startTrayDrag = (e: React.PointerEvent, plant: Plant) => {
+    ghostStart.current = { x: e.clientX, y: e.clientY };
+    lpTimer.current = setTimeout(() => {
+      setGhostPlant({ plantId: plant.id, name: plant.nickname ?? plant.commonName, photo: plant.displayPhotoUrl ?? null, x: e.clientX, y: e.clientY });
+      ghostStart.current = null;
+    }, 300);
+  };
+
+  const cancelTrayDrag = () => {
+    clearTimeout(lpTimer.current);
+    ghostStart.current = null;
+  };
+
+  useEffect(() => {
+    if (!ghostPlant) return;
+    const onMove = (e: PointerEvent) => setGhostPlant(prev => prev ? { ...prev, x: e.clientX, y: e.clientY } : null);
+    const onUp = (e: PointerEvent) => {
+      if (canvasRef.current) {
+        const rect = canvasRef.current.getBoundingClientRect();
+        if (e.clientX >= rect.left && e.clientX <= rect.right && e.clientY >= rect.top && e.clientY <= rect.bottom) {
+          const x = Math.round(pct(e.clientX - rect.left, rect.width));
+          const y = Math.round(pct(e.clientY - rect.top, rect.height));
+          onPlacePlant(ghostPlant.plantId, Math.max(2, Math.min(98, x)), Math.max(2, Math.min(98, y)));
+          // Check completion
+          const newCount = placedPlantIds.size + (placedPlantIds.has(ghostPlant.plantId) ? 0 : 1);
+          if (newCount >= allPlants.length && allPlants.length > 0) {
+            setBouncing(true);
+            setTimeout(() => setBouncing(false), 600 + allPlants.length * 60);
+            setTrayMapped(true);
+          }
+        }
+      }
+      setGhostPlant(null);
+    };
+    window.addEventListener("pointermove", onMove);
+    window.addEventListener("pointerup", onUp);
+    return () => { window.removeEventListener("pointermove", onMove); window.removeEventListener("pointerup", onUp); };
+  }, [ghostPlant, placedPlantIds, allPlants.length, onPlacePlant]);
+
+  // Sync shapes when zone changes
+  useEffect(() => { setShapes(parseSketch(zone.sketchData)); }, [zone.id]);
+
+  return (
+    <div className="flex flex-col">
+      {/* Edit/Done toggle */}
+      <div className="flex justify-end px-3 py-2">
+        <button
+          onClick={() => { setEditMode(e => !e); setSelectedId(null); }}
+          className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg font-sans text-[12px] font-medium"
+          style={{ background: editMode ? "#1a3a2a" : "#e4ede5", color: editMode ? "#f5f0e8" : "#1a3a2a" }}
+        >
+          {editMode ? <><Check size={12} /> Done</> : <><Pencil size={12} /> Edit</>}
+        </button>
+      </div>
+
+      {/* Canvas */}
+      <div
+        ref={canvasRef}
+        className="relative mx-3 rounded-2xl overflow-hidden cursor-default select-none"
+        style={{ height: canvasH, background: gridBg, backgroundSize: "24px 24px", touchAction: "none" }}
+        onClick={onCanvasClick}
+        onPointerMove={onPointerMove}
+        onPointerUp={onPointerUp}
+      >
+        {/* Bed shapes */}
+        {shapes.map((shape, idx) => {
+          const col = BED_COLORS[shape.color];
+          const isSelected = selectedId === shape.id && editMode;
+          const borderR = shape.type === "oval" ? "50%" : shape.type === "thin_rect" ? "6px" : "10px";
+          const clipPath = shape.type === "corner" ? "polygon(0% 0%, 60% 0%, 60% 45%, 100% 45%, 100% 100%, 0% 100%)" : undefined;
+
+          return (
+            <div key={shape.id} style={{ position:"absolute", left:`${shape.x}%`, top:`${shape.y}%`, width:`${shape.w}%`, height:`${shape.h}%`, touchAction:"none" }}>
+              <div
+                style={{ position:"absolute", inset:0, background: col.fill, border:`1.5px solid ${col.border}`, borderRadius: borderR, clipPath, cursor: editMode ? "grab" : "default" }}
+                onPointerDown={e => onShapeDown(e, shape)}
+              >
+                {shape.label && (
+                  <span className="absolute inset-0 flex items-center justify-center font-sans font-medium text-[11px] truncate px-1"
+                    style={{ color: col.text, opacity: 0.6 }}>
+                    {shape.label}
+                  </span>
+                )}
+              </div>
+
+              {/* Resize handles */}
+              {isSelected && [
+                { k:"tl", style:{ top:-5, left:-5 } }, { k:"tr", style:{ top:-5, right:-5 } },
+                { k:"bl", style:{ bottom:-5, left:-5 } }, { k:"br", style:{ bottom:-5, right:-5 } },
+              ].map(({ k, style }) => (
+                <div key={k} style={{ position:"absolute", width:8, height:8, background: col.border, borderRadius:2, ...style, touchAction:"none", cursor:"se-resize" }}
+                  onPointerDown={e => onHandleDown(e, shape, k)} />
+              ))}
+
+              {/* Selection overlay */}
+              {isSelected && (
+                <div className="absolute -top-10 left-0 flex gap-1 z-10" onClick={e => e.stopPropagation()}>
+                  <input
+                    value={shape.label}
+                    onChange={e => mutateShapes(prev => prev.map(s => s.id === shape.id ? { ...s, label: e.target.value } : s))}
+                    placeholder="Label…"
+                    className="h-7 px-2 rounded-lg bg-white border border-[#e0d8cc] font-sans text-[11px] outline-none w-24"
+                  />
+                  {(["sage","terracotta","amber","forest"] as const).map(c => (
+                    <button key={c} style={{ width:18, height:18, borderRadius:4, background: BED_COLORS[c].border, outline: shape.color === c ? `2px solid #1a3a2a` : "none" }}
+                      onClick={() => mutateShapes(prev => prev.map(s => s.id === shape.id ? { ...s, color: c } : s))} />
+                  ))}
+                  <button onClick={() => { mutateShapes(prev => prev.filter(s => s.id !== shape.id)); setSelectedId(null); }}
+                    className="w-7 h-7 rounded-lg bg-red-100 flex items-center justify-center">
+                    <X size={12} className="text-red-600" />
+                  </button>
+                </div>
+              )}
+            </div>
+          );
+        })}
+
+        {/* Plant dots on canvas */}
+        {positions.map((pos, idx) => {
+          const plant = allPlants.find(p => p.id === pos.plantId);
+          const health = plant ? getHealth(plant) : "green";
+          const showRemove = pendingRemoveId === pos.plantId && editMode;
+
+          return (
+            <div
+              key={pos.plantId}
+              style={{
+                position:"absolute", left:`${pos.xPercent}%`, top:`${pos.yPercent}%`,
+                transform:"translate(-50%,-50%)", touchAction:"none", zIndex: 10,
+                animation: bouncing ? `bounce-plant 400ms ease-in-out ${idx * 60}ms both` : undefined,
+              }}
+              onPointerDown={e => onPlantDotDown(e, pos)}
+              onPointerMove={onPlantDotMove}
+              onPointerUp={e => { onPlantDotUp(e, pos); }}
+              onClick={() => onPlantDotTap(pos)}
+            >
+              {showRemove && (
+                <button
+                  className="absolute -top-2 -left-2 z-20 w-5 h-5 bg-red-500 rounded-full flex items-center justify-center"
+                  onClick={e => { e.stopPropagation(); onRemovePlant(pos.plantId); setPendingRemoveId(null); }}
+                >
+                  <X size={10} className="text-white" />
+                </button>
+              )}
+              <div className="relative w-11 h-11 rounded-full overflow-hidden border-[2.5px] border-white"
+                style={{ boxShadow:"0 2px 8px rgba(0,0,0,0.2)" }}>
+                {pos.plant?.displayPhotoUrl
+                  ? <img src={pos.plant.displayPhotoUrl} alt="" className="w-full h-full object-cover" />
+                  : <div className="w-full h-full bg-[#e4ede5] flex items-center justify-center text-[22px]">🌿</div>
+                }
+              </div>
+              {/* Health dot */}
+              <div className="absolute top-0 right-0 w-[10px] h-[10px] rounded-full border-[1.5px] border-white"
+                style={{ background: HEALTH_COLORS[health] }} />
+              {/* Name label */}
+              <div className="absolute top-full left-1/2 -translate-x-1/2 mt-0.5 px-1 py-0.5 rounded font-sans font-medium text-[9px] text-white whitespace-nowrap"
+                style={{ background:"rgba(28,58,40,0.75)", maxWidth:72, overflow:"hidden", textOverflow:"ellipsis" }}>
+                {(pos.plant?.nickname ?? pos.plant?.commonName ?? "Plant").slice(0, 12)}
+              </div>
+            </div>
+          );
+        })}
+      </div>
+
+      {/* Bed shape toolbar (always visible for sketch canvas) */}
+      <div className="flex justify-center gap-2 px-3 py-3">
+        {([
+          { type:"rect" as const, label:"Raised bed" },
+          { type:"oval" as const, label:"Flower bed" },
+          { type:"thin_rect" as const, label:"Border" },
+          { type:"corner" as const, label:"Corner bed" },
+        ]).map(({ type, label }) => (
+          <button key={type} onClick={() => addShape(type)}
+            className="flex flex-col items-center justify-center gap-1 rounded-xl border border-[#e0d8cc] bg-cream active:scale-95 transition-transform"
+            style={{ width:66, height:52 }}>
+            <ShapeIcon type={type} />
+            <span className="font-sans text-[9px] text-sage">{label}</span>
+          </button>
+        ))}
+      </div>
+
+      {/* Plant tray (edit mode) */}
+      {editMode && (
+        <div className="mx-3 mb-3 rounded-2xl border border-[#e0d8cc] bg-cream overflow-hidden" style={{ height: 120 }}>
+          {trayMapped && placedPlantIds.size >= allPlants.length && allPlants.length > 0 ? (
+            <div className="h-full flex items-center justify-center">
+              <p className="font-sans text-[12px] text-sage">Your garden is mapped 🌱</p>
+            </div>
+          ) : (
+            <div className="flex items-center gap-3 px-3 h-full overflow-x-auto scrollbar-hide">
+              {allPlants.length === 0 && (
+                <p className="font-sans text-[12px] text-sage w-full text-center">Add plants to place them on the map</p>
+              )}
+              {allPlants.map(plant => {
+                const isPlaced = placedPlantIds.has(plant.id);
+                return (
+                  <div key={plant.id} className="shrink-0 flex flex-col items-center gap-1"
+                    style={{ opacity: 1, touchAction: "none" }}
+                    onPointerDown={e => { e.preventDefault(); startTrayDrag(e, plant); }}
+                    onPointerMove={e => { if (ghostStart.current) { const dx = Math.abs(e.clientX - ghostStart.current.x); const dy = Math.abs(e.clientY - ghostStart.current.y); if (dx > 8 || dy > 8) cancelTrayDrag(); } }}
+                    onPointerUp={cancelTrayDrag}
+                    onPointerCancel={cancelTrayDrag}
+                  >
+                    <div className="relative w-11 h-11 rounded-full overflow-hidden border-2 border-white" style={{ boxShadow:"0 1px 4px rgba(0,0,0,0.15)", opacity: isPlaced ? 0.7 : 1 }}>
+                      {plant.displayPhotoUrl
+                        ? <img src={plant.displayPhotoUrl} alt="" className="w-full h-full object-cover" draggable={false} />
+                        : <div className="w-full h-full bg-[#e4ede5] flex items-center justify-center text-[20px]">🌿</div>}
+                      {isPlaced && (
+                        <div className="absolute bottom-0 right-0 w-4 h-4 bg-[#4caf50] rounded-full flex items-center justify-center border border-white">
+                          <Check size={8} className="text-white" />
+                        </div>
+                      )}
+                    </div>
+                    <span className="font-sans text-[9px] text-sage text-center" style={{ maxWidth:48, overflow:"hidden", textOverflow:"ellipsis", whiteSpace:"nowrap" }}>
+                      {(plant.nickname ?? plant.commonName).slice(0, 10)}
+                    </span>
+                  </div>
+                );
+              })}
+            </div>
+          )}
+        </div>
       )}
 
+      {/* Ghost plant overlay */}
+      {ghostPlant && (
+        <div className="fixed z-50 pointer-events-none" style={{ left: ghostPlant.x - 22, top: ghostPlant.y - 22, width: 44, height: 44 }}>
+          <div className="w-11 h-11 rounded-full overflow-hidden border-[2.5px] border-white opacity-90" style={{ boxShadow:"0 4px 16px rgba(0,0,0,0.3)" }}>
+            {ghostPlant.photo ? <img src={ghostPlant.photo} alt="" className="w-full h-full object-cover" /> : <div className="w-full h-full bg-[#e4ede5] flex items-center justify-center text-[22px]">🌿</div>}
+          </div>
+        </div>
+      )}
+
+      {/* Task sheet */}
+      {taskSheet && <TaskSheet info={taskSheet} onClose={() => setTaskSheet(null)} />}
+
+      <style>{`
+        @keyframes bounce-plant {
+          0%   { transform: translate(-50%, -50%) scale(1); }
+          40%  { transform: translate(-50%, -50%) scale(1.15); }
+          70%  { transform: translate(-50%, -50%) scale(0.95); }
+          100% { transform: translate(-50%, -50%) scale(1); }
+        }
+      `}</style>
+    </div>
+  );
+}
+
+// ── Assigned Plants List (canvas_type = "none") ────────────────────────────────
+
+function AssignedList({ zone, allPlants }: { zone: GardenZone & { positions: ZonePosition[] }; allPlants: Plant[] }) {
+  const [, navigate] = useLocation();
+  const positions = zone.positions as ZonePosition[];
+  if (positions.length === 0) {
+    return <p className="font-sans text-[13px] text-sage text-center py-8">No plants assigned yet. Switch to a canvas type to place plants.</p>;
+  }
+  return (
+    <div className="flex flex-col gap-2 px-3 py-3">
+      {positions.map(pos => (
+        <div key={pos.plantId}
+          className="flex items-center gap-3 bg-white border border-[#e0d8cc] rounded-xl px-3 py-3 cursor-pointer"
+          onClick={() => navigate(`/plant/${pos.plantId}`)}>
+          <div className="w-12 h-12 rounded-lg overflow-hidden shrink-0">
+            {pos.plant?.displayPhotoUrl
+              ? <img src={pos.plant.displayPhotoUrl} alt="" className="w-full h-full object-cover" />
+              : <div className="w-full h-full bg-[#e4ede5] flex items-center justify-center text-[20px]">🌿</div>}
+          </div>
+          <div className="flex-1 min-w-0">
+            <p className="font-serif font-medium text-[14px] text-forest truncate">{pos.plant?.nickname ?? pos.plant?.commonName ?? "Plant"}</p>
+            {(() => { const p = allPlants.find(x => x.id === pos.plantId); return p?.nextTask ? <p className="font-sans text-[11px] text-sage truncate">{p.nextTask.taskTitle}</p> : null; })()}
+          </div>
+        </div>
+      ))}
+    </div>
+  );
+}
+
+// ── Main GardenMapInline Component ────────────────────────────────────────────
+
+export default function GardenMapInline() {
+  const qc = useQueryClient();
+  const [showWizard, setShowWizard]   = useState(false);
+  const [activeId, setActiveId]       = useState<number | null>(null);
+  const [menuZoneId, setMenuZoneId]   = useState<number | null>(null);
+
+  const { data: zones = [] } = useGetGardenZones<Array<GardenZone & { positions: ZonePosition[] }>>({
+    query: { queryKey: getGetGardenZonesQueryKey() },
+  });
+  const { data: allPlants = [] } = useListPlants({});
+
+  const { mutate: createZone }   = useCreateGardenZone({ mutation: { onSuccess: (z) => { qc.invalidateQueries({ queryKey: getGetGardenZonesQueryKey() }); setActiveId((z as GardenZone & { id: number }).id); } } });
+  const { mutate: updateZone }   = useUpdateGardenZone({ mutation: { onSuccess: () => qc.invalidateQueries({ queryKey: getGetGardenZonesQueryKey() }) } });
+  const { mutate: deleteZone }   = useDeleteGardenZone({ mutation: { onSuccess: () => { qc.invalidateQueries({ queryKey: getGetGardenZonesQueryKey() }); setActiveId(null); } } });
+  const { mutate: placePlant }   = usePlacePlantInZone({ mutation: { onSuccess: () => qc.invalidateQueries({ queryKey: getGetGardenZonesQueryKey() }) } });
+  const { mutate: movePlant }    = useUpdatePlantPosition({ mutation: { onSuccess: () => qc.invalidateQueries({ queryKey: getGetGardenZonesQueryKey() }) } });
+  const { mutate: removePlant }  = useRemovePlantFromZone({ mutation: { onSuccess: () => qc.invalidateQueries({ queryKey: getGetGardenZonesQueryKey() }) } });
+
+  const activeZone = zones.find(z => z.id === activeId) ?? zones[0] ?? null;
+  const menuZone   = menuZoneId ? zones.find(z => z.id === menuZoneId) : null;
+
+  const handleWizardComplete = (name: string, canvasType: string, facing: string) => {
+    setShowWizard(false);
+    createZone({ data: { name, canvas_type: canvasType, facing_direction: facing } });
+  };
+
+  const handlePlace  = (plantId: number, x: number, y: number) => placePlant({ zoneId: activeZone!.id, data: { plant_id: plantId, x_percent: x, y_percent: y } });
+  const handleMove   = (plantId: number, x: number, y: number) => movePlant({ zoneId: activeZone!.id, plantId, data: { x_percent: x, y_percent: y } });
+  const handleRemove = (plantId: number) => removePlant({ zoneId: activeZone!.id, plantId });
+  const handleSaveSketch = (data: string) => { if (activeZone) updateZone({ zoneId: activeZone.id, data: { sketch_data: data } }); };
+
+  return (
+    <div className="flex flex-col min-h-0">
+      {/* Zone tab row */}
+      <div className="flex items-center overflow-x-auto scrollbar-hide border-b border-[#e0d8cc] px-3 bg-cream"
+        style={{ minHeight: 44 }}>
+        {zones.map(zone => (
+          <div key={zone.id} className="flex items-center shrink-0">
+            <button
+              onClick={() => setActiveId(zone.id)}
+              className="font-sans font-medium text-[12px] px-3.5 h-[44px] whitespace-nowrap transition-colors"
+              style={activeZone?.id === zone.id
+                ? { color:"#1a3a2a", borderBottom:"2px solid #c4622d" }
+                : { color:"#8aab8c" }}
+            >
+              {zone.name}
+            </button>
+            <button onClick={() => setMenuZoneId(zone.id)} className="shrink-0 px-1 py-1 text-sage">
+              <MoreHorizontal size={14} />
+            </button>
+          </div>
+        ))}
+        <button
+          onClick={() => setShowWizard(true)}
+          className="shrink-0 font-sans text-[12px] text-sage px-3 h-[44px] whitespace-nowrap"
+        >
+          + Add
+        </button>
+      </div>
+
+      {/* Empty state */}
+      {zones.length === 0 && (
+        <div className="flex flex-col items-center justify-center gap-4 py-16 px-5 text-center">
+          <div className="w-16 h-16 rounded-full bg-[#e4ede5] flex items-center justify-center text-[28px]">🗺️</div>
+          <p className="font-serif font-semibold text-[18px] text-forest">Map your garden</p>
+          <p className="font-sans text-[13px] text-sage">Create zones to organise your plants by area — backyard, patio, indoors and more.</p>
+          <button
+            onClick={() => setShowWizard(true)}
+            className="px-6 py-3 rounded-2xl bg-terracotta text-cream font-sans text-[14px] font-semibold"
+          >
+            + Add Zone
+          </button>
+        </div>
+      )}
+
+      {/* Active zone canvas */}
+      {activeZone && (() => {
+        const ct = activeZone.canvasType ?? "sketch";
+        if (ct === "none") return <AssignedList zone={activeZone as any} allPlants={allPlants as Plant[]} />;
+        return (
+          <SketchCanvas
+            key={activeZone.id}
+            zone={activeZone as any}
+            allPlants={allPlants as Plant[]}
+            onSaveSketch={handleSaveSketch}
+            onPlacePlant={handlePlace}
+            onMovePlant={handleMove}
+            onRemovePlant={handleRemove}
+          />
+        );
+      })()}
+
+      {/* Add zone button (when zones exist) */}
+      {zones.length > 0 && (
+        <div className="flex justify-center py-4">
+          <button
+            onClick={() => setShowWizard(true)}
+            className="flex items-center gap-2 px-5 py-2.5 rounded-full border border-[#8aab8c] font-sans text-[13px] text-sage"
+          >
+            <Plus size={14} /> Add Zone
+          </button>
+        </div>
+      )}
+
+      {/* Zone creation wizard */}
+      {showWizard && <ZoneWizard onComplete={handleWizardComplete} onCancel={() => setShowWizard(false)} />}
+
+      {/* Zone ⋯ menu */}
+      {menuZone && (
+        <ZoneMenuSheet
+          zone={menuZone}
+          onClose={() => setMenuZoneId(null)}
+          onRename={name => updateZone({ zoneId: menuZone.id, data: { name } })}
+          onChangeType={canvas_type => updateZone({ zoneId: menuZone.id, data: { canvas_type } })}
+          onChangeFacing={facing_direction => updateZone({ zoneId: menuZone.id, data: { facing_direction } })}
+          onDelete={() => { if (confirm(`Delete zone "${menuZone.name}"?`)) { deleteZone({ zoneId: menuZone.id }); setMenuZoneId(null); } }}
+        />
+      )}
+    </div>
+  );
+}
+
+// ── Standalone /garden/map page wrapper ──────────────────────────────────────
+
+export function GardenMapPage() {
+  const [, navigate] = useLocation();
+  return (
+    <div className="min-h-[100dvh] bg-cream pb-20 max-w-[480px] mx-auto">
+      <div className="flex items-center gap-3 px-4 pt-6 pb-3">
+        <button onClick={() => navigate("/garden")} className="w-9 h-9 flex items-center justify-center rounded-full bg-[#e4ede5]">
+          <ChevronLeft size={20} className="text-forest" />
+        </button>
+        <h1 className="font-serif font-semibold text-[24px] text-forest">Your Garden</h1>
+      </div>
+      <GardenMapInline />
       <BottomNav />
     </div>
   );

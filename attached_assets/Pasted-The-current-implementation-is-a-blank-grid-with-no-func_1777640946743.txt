@@ -1,0 +1,287 @@
+The current implementation is a blank grid with no functionality. Replace entirely.
+Looking at the current state: the garden map shows an empty grid canvas,
+a "Place Plant" button that doesn't work, no zone input method selection,
+no bed shape tools, no plant tray, and no plant placement. This needs
+to be rebuilt from scratch following the spec below.
+
+CRITICAL NAMING CHANGES — apply these everywhere first
+
+Page title: "Garden Map" → "Your Garden"
+Bottom nav item "Discover" → "Memory"
+Button "Place Plant" → remove entirely, replace with the edit mode system below
+"Add Zone" button at bottom → keep but restyle per spec below
+
+
+PART 1 — Zone creation flow (replaces current blank grid approach)
+When a user taps "+ Add Zone", do NOT show a blank canvas immediately.
+Instead show a two-step flow:
+Step 1 — Name the zone
+A bottom sheet slides up (or a new screen — whichever is cleaner in the
+current codebase). Shows:
+Heading: "What do you call this area?"
+DM Sans 400 14px sage below: "You can have multiple zones — one per bed, area, or space."
+A text input: placeholder "e.g. Backyard, Patio, Front border, Veggie plot"
+Below the input, show preset name pills in a horizontal scroll row.
+Each pill: cream bg, forest border, DM Sans 500 12px forest, 8px horizontal padding.
+Presets: "Backyard" · "Patio" · "Front garden" · "Back garden" ·
+"Veggie plot" · "Raised bed" · "Herb garden" · "Indoors"
+Tapping a preset fills the text input.
+"Next →" terracotta button at bottom. Only active when text input has content.
+
+Step 2 — Choose how to represent this zone
+After naming, show a selection screen with the heading:
+"How should we map your [zone name]?"
+DM Sans 400 13px sage: "Pick what works best — you can change this later"
+Show FOUR options. Layout: large card for option 1, three smaller cards below.
+Option 1 is the recommended/default choice and must be visually dominant.
+Option 1 — Draw a simple map (FIRST, LARGEST, RECOMMENDED)
+Large card: full width, 90px tall, sage-light background #e4ede5,
+1.5px forest border (to distinguish as recommended)
+Icon: ✏️ (22px)
+Title: "Draw a simple map" DM Sans 600 14px forest
+Description: "Place bed shapes on a blank canvas. Works for any garden —
+even with tree cover or if your garden is new." DM Sans 400 11px sage
+Small "Recommended" pill in top right: forest bg, cream text, 9px
+Option 2 — Take a photo
+Standard card: full width, 72px tall, white bg, 1px border #e0d8cc
+Icon: 📷
+Title: "Take a photo of this area" DM Sans 500 13px forest
+Description: "Good for raised beds, patios and containers." DM Sans 400 11px sage
+Small footnote below card in 10px sage italic:
+"Tip: Some users take a screenshot of Google Maps satellite view if their garden is visible from above."
+Option 3 — Upload a plan
+Same card style as option 2
+Icon: 🗺️
+Title: "Upload a plan or sketch" DM Sans 500 13px forest
+Description: "Have a garden layout already? Upload it as your canvas."
+Option 4 — Just assign plants (shown as a text link, not a card)
+Not a card — just a tappable text row below the three cards:
+"Skip the map — just assign plants to this zone →"
+DM Sans 400 12px sage, no background, no border
+
+Step 3 — Facing direction (all zone types)
+After choosing the input method, always ask:
+Heading: "Which direction does [zone name] face?"
+DM Sans 400 13px sage: "Helps us give better planting advice"
+Five options in a pill grid (2+2+1 layout or single row):
+"↑ North" · "↓ South" · "← East" · "→ West" · "Mixed / Not sure"
+Selected pill: forest bg, cream text, DM Sans 500 12px
+Unselected: cream bg, 1px border #e0d8cc, sage text
+"Not sure" is pre-selected by default so user can skip this.
+"Create zone →" terracotta button at bottom.
+Store facing_direction on the zone record.
+
+PART 2 — The canvas (after zone is created)
+When canvas_type is "sketch" (Draw a simple map)
+Show an SVG canvas filling the available screen width.
+Height: 400px minimum, scrollable if content exceeds.
+Canvas background: cream #f4ede0 with a subtle grid.
+Grid: 24px squares, lines at 10% opacity of #1c3a28. Faint, not distracting.
+Seasonal canvas colour — apply based on current season from user's climate profile:
+Spring (Mar-May): background #f0f4ea (warm cream, slight green tint)
+Summer (Jun-Aug): background #f4ede0 (standard cream)
+Autumn (Sep-Nov): background #f5e8d4 (warm amber-cream)
+Winter (Dec-Feb): background #eff0f2 (cool, muted cream)
+Bed shape toolbar:
+Below the canvas, show a horizontal toolbar with four bed shape buttons.
+Each button: 60px wide, 48px tall, cream bg, 1px border, 10px border-radius.
+Shows an SVG preview of the bed shape + label below in 9px sage.
+Shape 1: Rectangle (label: "Raised bed")
+Shape 2: Oval (label: "Flower bed")
+Shape 3: Thin rectangle (label: "Border")
+Shape 4: Two overlapping rectangles (label: "Corner bed")
+Tapping a shape button adds that shape to the canvas, centred, at a default size.
+Placed bed shape behaviour:
+
+Each bed shape: filled with a semi-transparent colour (10% opacity)
+Default colour: sage #e4ede5. User can change per bed (see below).
+Border: 1.5px solid, same hue as fill at 40% opacity
+Resize handles: small filled squares at each corner and edge midpoint (8px)
+Dragging a handle resizes the shape
+Tap the shape body to select it (shows label input + colour picker)
+Long-press (300ms) the shape body to drag it to a new position
+Selected shape shows a small context menu:
+
+Text input for bed label (e.g. "Tomato bed")
+Four colour swatches: sage, terracotta, amber, forest
+Delete icon
+
+
+
+Bed label display:
+Each bed shape shows its label centred inside it.
+DM Sans 500 11px, colour matching the border colour, 60% opacity.
+
+When canvas_type is "photo" or "plan"
+Display the uploaded photo filling the canvas width proportionally.
+The photo is the background — plant icons overlay on top of it.
+No bed shape toolbar shown for photo canvases.
+
+When canvas_type is "none" (Just assign plants)
+Show the plants assigned to this zone as a vertical list of plant cards.
+No canvas, no grid. Just: plant photo thumbnail + name + next task.
+Each card: white bg, 1px border, 12px radius, 12px padding.
+
+PART 3 — Plant placement (replaces the broken "Place Plant" button)
+Edit mode vs View mode
+The canvas has two modes toggled by an "Edit" button in the top right of the zone section.
+View mode (default):
+
+Plant icons are shown on the canvas at their saved positions
+Tapping a plant icon opens the task bottom sheet (see below)
+No drag handles, no bed shape resize handles visible
+
+Edit mode (after tapping "Edit"):
+
+"Edit" button changes to "Done"
+Plant tray slides up from below the canvas (120px tall)
+Bed shape resize handles appear
+Plant icons become draggable (long-press 300ms to lift)
+Bed shapes become draggable (long-press 300ms to lift)
+
+Plant tray (edit mode only):
+Horizontal scrollable row showing all of the user's plants.
+Each plant: 44px circle using display_photo_url (or emoji fallback), 2px white border.
+Label below in 9px sage: plant nickname or common name, truncated.
+Plants already placed on THIS zone: show with a small green checkmark
+overlay in bottom-right of circle, slightly reduced opacity (0.7).
+Plants placed on OTHER zones: show normally.
+Plants not placed anywhere: show at full opacity, no overlay.
+To place a plant: long-press the circle in the tray (300ms), then drag
+it onto the canvas. It follows the finger. Release to drop at that position.
+The circle snaps to where the finger releases, not to a grid.
+To move a placed plant: long-press the plant icon on the canvas (300ms),
+drag to new position, release.
+To remove a plant from the canvas: long-press the plant icon on the canvas,
+a small red "×" button appears in the top-left of the icon. Tap it to remove
+the plant from the canvas (does not delete the plant from the app).
+Position data saved as x_percent and y_percent (0-100% of canvas dimensions).
+Save to plant_positions table on drop/release. Auto-save, no save button.
+
+PART 4 — Plant icons on canvas
+Each placed plant icon:
+
+44px diameter circle
+Image: display_photo_url (real plant or tag photo). If null: show plant
+emoji or a leaf SVG icon in sage on cream background.
+Border: 2.5px white
+Drop shadow: 0 2px 8px rgba(0,0,0,0.2)
+
+Health status dot (top-right of circle, 10px diameter, 1.5px white border):
+
+Green #4caf50: all tasks on track, nothing overdue
+Amber #ff9800: task due today
+Red #f44336: task overdue by 1+ days
+This dot updates automatically based on the task data.
+
+Name label (below the circle):
+
+Plant nickname or common name
+DM Sans 500 9px white text on semi-transparent dark rgba(28,58,40,0.75) pill
+Max 12 characters, truncate with ellipsis
+4px horizontal padding, 2px vertical, 4px border-radius
+
+
+PART 5 — Task bottom sheet (view mode plant tap)
+When a plant icon is tapped in view mode, a bottom sheet slides up:
+Height: approximately 240px
+Background: white #faf6ef, top corners 20px radius
+Handle bar: 36px × 4px, #e0d8cc, centred, 8px from top
+Content:
+
+Plant name: Cormorant Garamond 500 20px #1c3a28
+Plant type + zone badge: DM Sans 400 11px sage
+
+If plant has tasks due today:
+Show up to 2 task rows. Each row:
+
+Task type icon (💧 🌿 ✂️ etc.) in a 30px rounded square (sage-light bg)
+Task name DM Sans 500 13px forest
+Task detail DM Sans 400 11px sage, max 1 line
+
+If no tasks today:
+"Nothing due today — all good ✓" DM Sans 400 13px sage italic, centred
+At bottom of sheet:
+"View full profile →" terracotta button, full width, 44px tall
+Tapping outside the sheet (on the dimmed canvas overlay) dismisses it.
+
+PART 6 — Completion animation
+When a user places the last unplaced plant from the tray onto the canvas
+(i.e. all plants now appear on the canvas), trigger:
+
+All plant icons on the canvas simultaneously play a bounce animation:
+CSS keyframe: scale 1 → 1.15 → 0.95 → 1, duration 400ms, ease-in-out
+Stagger: 60ms delay between each icon (so they bounce in a wave, not all at once)
+After animation: the plant tray copy changes from showing plant circles
+to a centred message: "Your garden is mapped 🌱"
+DM Sans 400 12px sage, centred in the tray area
+
+
+PART 7 — Zone management
+Zone tab row (at top of the Garden → Map screen):
+Horizontal scrollable row of zone name tabs.
+Each tab: DM Sans 500 12px, 14px horizontal padding, 36px height.
+Active tab: forest text, 2px terracotta bottom border.
+Inactive: sage text, no border.
+Last tab: "+ Add" in sage, tappable.
+Tapping a zone tab switches the canvas to that zone.
+Zone settings (accessible via the delete icon — currently showing trash bin):
+Replace the single delete trash icon with a "⋯" (three dots) menu icon.
+Tapping opens a small action sheet with:
+
+"Rename zone" → text input
+"Change canvas type" → shows the four method options again
+"Edit facing direction" → shows the compass picker
+"Delete zone" (destructive, red text) → confirmation before deleting
+
+
+PART 8 — Garden tab navigation update
+The Garden tab currently shows sub-navigation. Update to:
+[Map] [List] [Calendar] [Shopping]
+Map is the default view when Garden tab is opened.
+The current grid view of plant cards becomes the "List" sub-tab.
+
+PART 9 — Database routes needed
+Ensure these API endpoints exist and work:
+GET    /api/zones              — list user's zones with plant count
+POST   /api/zones              — create zone { name, canvas_type, facing_direction }
+PATCH  /api/zones/:id          — update { name, canvas_type, photo_url, sketch_data, facing_direction }
+DELETE /api/zones/:id          — delete zone and cascade positions
+GET    /api/zones/:id/plants   — get all plant positions for this zone
+POST   /api/zones/:id/plants   — place plant { plant_id, x_percent, y_percent }
+PATCH  /api/zones/:id/plants/:plantId — update position { x_percent, y_percent }
+DELETE /api/zones/:id/plants/:plantId — remove plant from zone
+GET    /api/zones/:id/assignments — get plants assigned to zone (for "none" canvas type)
+POST   /api/zones/:id/assignments — assign plant to zone { plant_id }
+DELETE /api/zones/:id/assignments/:plantId — unassign
+
+VERIFICATION CHECKLIST
+
+ "Garden Map" title changed to "Your Garden" everywhere
+ "Discover" in bottom nav changed to "Memory"
+ Tapping "+ Add Zone" shows step 1 (name input with preset pills)
+ After naming, step 2 shows four input method options
+ "Draw a simple map" is first, largest, labelled "Recommended"
+ Satellite screenshot tip is only a footnote under photo option
+ Step 3 asks facing direction with 5 options including "Mixed / Not sure"
+ Sketch canvas shows seasonal colours based on climate profile
+ Four bed shape buttons appear below sketch canvas
+ Tapping a shape button adds it to the canvas centred
+ Placed shape can be resized via corner handles
+ Placed shape shows label input when selected
+ Edit mode toggle button appears top right of zone section
+ In edit mode, plant tray slides up below canvas
+ All user's plants appear in the tray with their real photos
+ Long-press on tray plant (300ms) initiates drag
+ Dropping plant on canvas saves position to database
+ Plant icon shows real photo, 44px circle, white border
+ Health dot shows correct colour (green/amber/red)
+ Name label shows below icon with dark pill background
+ Tapping plant icon in view mode opens task bottom sheet
+ Bottom sheet shows today's tasks or "Nothing due today"
+ "View full profile →" button in bottom sheet navigates correctly
+ Completion bounce animation fires when last plant is placed
+ Zone tabs scroll horizontally at top of map screen
+ "⋯" menu replaces delete icon on zone, with rename/change/delete options
+ Garden tab sub-nav shows Map | List | Calendar | Shopping
+ Map is default view when Garden tab is tapped

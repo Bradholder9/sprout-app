@@ -1,12 +1,12 @@
 import { useLocation, Link } from "wouter";
-import { Home, Leaf, Plus, Compass, User } from "lucide-react";
+import { Home, Leaf, Plus, Brain, User } from "lucide-react";
 
 const items = [
-  { to: "/home", icon: Home, label: "Today" },
-  { to: "/garden", icon: Leaf, label: "Garden" },
-  { to: "/add-plant", icon: Plus, label: "" },
-  { to: "/discover", icon: Compass, label: "Discover" },
-  { to: "/settings", icon: User, label: "Profile" },
+  { to: "/home",     icon: Home,  label: "Today"  },
+  { to: "/garden",   icon: Leaf,  label: "Garden" },
+  { to: "/add-plant", icon: Plus, label: ""       },
+  { to: "/discover", icon: Brain, label: "Memory" },
+  { to: "/settings", icon: User,  label: "Profile"},
 ];
 
 export default function BottomNav() {
@@ -19,7 +19,7 @@ export default function BottomNav() {
     >
       <div className="flex items-end justify-around h-[60px] px-2">
         {items.map(({ to, icon: Icon, label }) => {
-          const isAdd = label === "";
+          const isAdd    = label === "";
           const isActive = location === to || location.startsWith(to + "/");
           if (isAdd) {
             return (
@@ -41,9 +41,7 @@ export default function BottomNav() {
                   className={isActive ? "text-forest" : "text-sage"}
                   strokeWidth={isActive ? 2.5 : 1.8}
                 />
-                <span
-                  className={`text-[10px] ${isActive ? "font-medium text-forest" : "font-normal text-sage"}`}
-                >
+                <span className={`text-[10px] ${isActive ? "font-medium text-forest" : "font-normal text-sage"}`}>
                   {label}
                 </span>
               </button>
