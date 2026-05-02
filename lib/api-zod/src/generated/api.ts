@@ -455,6 +455,7 @@ export const GenerateScheduleResponse = zod.object({
 export const ExtractTagBody = zod.object({
   imageBase64: zod.string(),
   mimeType: zod.string().optional(),
+  backImageBase64: zod.string().nullish(),
 });
 
 export const ExtractTagResponse = zod.object({

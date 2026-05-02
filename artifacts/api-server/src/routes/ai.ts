@@ -12,13 +12,13 @@ const router = Router();
 const discoverCache = new Map<string, { tips: unknown; date: string }>();
 
 router.post("/ai/extract-tag", requireAuth, async (req, res) => {
-  const { imageBase64, mimeType } = req.body;
+  const { imageBase64, mimeType, backImageBase64 } = req.body;
   if (!imageBase64) {
     res.status(400).json({ error: "imageBase64 is required" });
     return;
   }
   try {
-    const result = await extractPlantTag(imageBase64, mimeType ?? "image/jpeg");
+    const result = await extractPlantTag(imageBase64, mimeType ?? "image/jpeg", backImageBase64 ?? undefined);
     res.json(result);
   } catch (err: unknown) {
     req.log.error({ err }, "Failed to extract tag");

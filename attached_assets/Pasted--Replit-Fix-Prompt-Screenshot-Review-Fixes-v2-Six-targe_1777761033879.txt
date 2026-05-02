@@ -1,0 +1,408 @@
+# Replit Fix Prompt — Screenshot Review Fixes v2
+
+## Six targeted fixes based on live app screenshots — do not rebuild working features
+
+Work through each section in order. Everything not mentioned here is
+working correctly and should not be touched.
+
+-----
+
+## FIX 1 — Home screen: add the missing garden snapshot widget
+
+The home screen is missing the garden snapshot section. It currently goes
+directly from the seasonal intelligence card to the bottom nav with no
+plant health overview. Add this between the seasonal card and “To do today”.
+
+### Widget spec
+
+Card: white `#faf6ef`, 1px border `#e0d8cc`, 18px border-radius, 14px padding.
+Margin-top: 10px.
+
+Header row: “Your garden today” Cormorant Garamond 500 16px `#1c3a28` left.
+“[N] plants” DM Sans 400 10px `#7a9e7e` right.
+
+Plant health row below: horizontal flex, gap 8px, margin-top 12px.
+Show up to 3 plants. Priority: overdue first, then due today, then alphabetical.
+
+Each plant cell (flex 1):
+Background: overdue or today → `#fdf8f0` border `#e8d4b0`
+all good → `#f4f9f4` border `#b8d8ba`
+Border-radius 11px. Padding 10px 9px. Flex column, align centre. Relative.
+
+Status dot: absolute top-right 6px, 7px, 1.5px white border.
+Red `#f44336` = overdue task. Amber `#ff9800` = due today. Green `#4caf50` = good.
+
+Plant photo: 40px circle, object-fit cover, display_photo_url.
+Fallback: leaf SVG on sage-light background.
+
+Plant name: DM Sans 600 9px `#1c3a28`, centre, max 2 lines.
+Status: DM Sans 400 8px, centre.
+Urgent: `#c0572a` “Water today” / “Feed overdue” etc.
+Good: `#7a9e7e` “All good”
+
+If more than 3 plants: “+ [N] more plants” DM Sans 400 10px sage, centred, margin-top 8px.
+If 0 plants: “Add your first plant →” in sage italic, centred.
+Tapping a plant cell → navigates to that plant’s profile.
+
+### Home screen order after fix:
+
+1. Status bar + Sprout wordmark
+1. Greeting (date eyebrow + name)
+1. AI weekly summary (italic, sage)
+1. Climate pill
+1. Sun strip
+1. Seasonal intelligence card (forest gradient)
+1. ← Garden snapshot (INSERT HERE)
+1. “To do today” label + task cards (max 3)
+1. Week shape strip
+
+-----
+
+## FIX 2 — Multiple plant instances: naming and duplicate placement
+
+### The rule — important before fixing
+
+CORRECT: Bailey can add Creeping Thyme multiple times. Each is a separate
+plant record with its own schedule, tasks, photos, and map position.
+
+BUG TO FIX: The same plant instance (same database ID) appearing twice on
+the same map canvas.
+
+BUG TO FIX: Names like “Creeping Thyme 2 3” — incorrect numbering.
+
+### Fix 2A — Naming: sequential numbers, no stacking
+
+When adding a plant whose common_name already exists for this user:
+
+```javascript
+async function getUniqueNickname(userId, commonName) {
+  const existing = await db.all(
+    `SELECT nickname FROM plants WHERE user_id = ? AND common_name = ?`,
+    [userId, commonName]
+  );
+  if (existing.length === 0) return commonName;
+
+  // Check if base name is taken
+  const baseTaken = existing.some(p => p.nickname === commonName);
+  if (!baseTaken) return commonName;
+
+  // Find highest existing number suffix
+  let maxNum = 1;
+  for (const p of existing) {
+    const m = p.nickname.match(/^.+? (\d+)$/);
+    if (m) maxNum = Math.max(maxNum, parseInt(m[1]));
+  }
+  return `${commonName} ${maxNum + 1}`;
+}
+```
+
+Result: Creeping Thyme → Creeping Thyme 2 → Creeping Thyme 3.
+Never: Creeping Thyme 2 3.
+
+### Fix 2B — Map: prevent same instance appearing twice
+
+When a plant is dropped onto the canvas, check if that plant_id already
+has a position in this zone. If yes: UPDATE the position. If no: INSERT.
+Never insert a second row for the same plant_id + zone_id combination.
+
+```javascript
+async function savePlantPosition(plantId, zoneId, xPercent, yPercent) {
+  const existing = await db.get(
+    'SELECT id FROM plant_positions WHERE plant_id = ? AND zone_id = ?',
+    [plantId, zoneId]
+  );
+  if (existing) {
+    await db.run(
+      'UPDATE plant_positions SET x_percent = ?, y_percent = ? WHERE plant_id = ? AND zone_id = ?',
+      [xPercent, yPercent, plantId, zoneId]
+    );
+  } else {
+    await db.run(
+      'INSERT INTO plant_positions (plant_id, zone_id, x_percent, y_percent) VALUES (?, ?, ?, ?)',
+      [plantId, zoneId, xPercent, yPercent]
+    );
+  }
+}
+```
+
+### Fix 2C — Plant tray: one entry per plant instance, no duplicates
+
+The tray query must return each plant instance exactly once:
+
+```javascript
+const plants = await db.all(
+  `SELECT p.id, p.common_name, p.nickname, p.display_photo_url,
+   pp.id as position_id
+   FROM plants p
+   LEFT JOIN plant_positions pp ON pp.plant_id = p.id AND pp.zone_id = ?
+   WHERE p.user_id = ?
+   GROUP BY p.id
+   ORDER BY p.nickname ASC`,
+  [zoneId, userId]
+);
+```
+
+Plants with a position_id have a green checkmark overlay (placed on this zone).
+Plants without a position_id are shown at full opacity (not yet placed).
+
+### Fix 2D — Clean up existing duplicate positions in database
+
+Run this SQL once to fix any duplicates created by the previous bug:
+
+```sql
+DELETE FROM plant_positions
+WHERE id NOT IN (
+  SELECT MAX(id) FROM plant_positions GROUP BY plant_id, zone_id
+);
+```
+
+-----
+
+## FIX 3 — Task count: home screen shows max 3, no future tasks
+
+### Fix 3A — Home screen task query
+
+The home screen must only show tasks that are overdue OR due today.
+Maximum 3 tasks. No future tasks ever appear on home.
+
+```javascript
+const homeTasks = await db.all(
+  `SELECT t.*, p.nickname, p.display_photo_url, p.common_name
+   FROM tasks t
+   JOIN plants p ON t.plant_id = p.id
+   WHERE t.user_id = ? AND t.completed = 0
+   AND date(t.due_date) <= date('now')
+   ORDER BY
+     date(t.due_date) ASC,
+     CASE t.task_type
+       WHEN 'protect' THEN 1 WHEN 'prune' THEN 2
+       WHEN 'fertilizing' THEN 3 WHEN 'watering' THEN 4
+       ELSE 5 END ASC
+   LIMIT 3`,
+  [userId]
+);
+```
+
+If more than 3 tasks exist, show “+ [N] more tasks” below the 3 shown.
+Tapping it navigates to the full task list in the Garden tab.
+
+### Fix 3B — Reduce total tasks generated per plant
+
+The schedule generator is creating too many tasks. For a plant watered
+every 7 days, 90 days = ~13 tasks, not 50+. The issue is likely that
+the generator is creating one task per day rather than per frequency.
+
+In the task generator, ensure each recurring task type uses the
+frequencyDays properly:
+
+```javascript
+function generateWateringTasks(plantId, userId, watering, climate, startDate, endDate) {
+  const tasks = [];
+  const freqDays = getCurrentWateringFrequency(watering, climate);
+  let current = new Date(startDate);
+
+  while (current <= endDate) {
+    tasks.push({
+      plant_id: plantId,
+      user_id: userId,
+      task_type: 'watering',
+      task_title: 'Time to water',
+      task_detail: watering.technique,
+      due_date: current.toISOString().split('T')[0]
+    });
+    // Advance by frequency days — NOT by 1 day
+    current = new Date(current.getTime() + freqDays * 24 * 60 * 60 * 1000);
+  }
+  return tasks;
+}
+```
+
+Ensure all task types (watering, fertilizing, pruning) use their respective
+frequency to space tasks — never generate daily tasks unless frequency = 1.
+
+-----
+
+## FIX 4 — Settings: hide placeholder email
+
+The email `user_3D2z1P3aYGfTzPbYEbFAFkueVp9@sprout.app` is a system-generated
+auth email and should never be shown to Bailey.
+
+Only show the email field if the user has a real external email address.
+A real email does NOT match: `user_[alphanum]@sprout.app`
+
+```javascript
+const isPlaceholderEmail = email =>
+  !email || /^user_[a-zA-Z0-9]+@sprout\.app$/.test(email);
+
+// In settings render:
+{!isPlaceholderEmail(user.email) && (
+  <div className="set-row">
+    <span className="set-lbl">Email</span>
+    <span className="set-val">{user.email}</span>
+  </div>
+)}
+```
+
+-----
+
+## FIX 5 — Bilingual tag extraction: strip French translations
+
+Canadian nursery tags are bilingual. The Care Notes field is incorrectly
+capturing French translations as care information. Fix the Claude extraction
+prompt to discard French-only content.
+
+### Update the tag extraction system prompt — add this section:
+
+```
+BILINGUAL TAG HANDLING:
+Many Canadian plant tags include both English and French text.
+Extract care information from ENGLISH text ONLY.
+
+DISCARD entirely (do not include in any field):
+- French translations of English words already captured
+  e.g. "Pivoine" (= Peony), "Vivace" (= Perennial), "Soleil" (= Sun)
+  e.g. "Resiste aux chevreuils" (= Deer resistant)
+  e.g. "Grandes fleurs" (= Large blooms), "En talies" (= Clumping)
+- Lines that are purely "French word / English word" pairs
+- Parenthetical translations like "(French for Perennial)"
+
+KEEP always (even if they look French):
+- Proper cultivar names like "Monsieur Jules Elie" — these are names, not translations
+- Scientific Latin names like "Paeonia lactiflora"
+- Any English-language care instruction, dimension, or feature description
+
+The goal: a Canadian gardener reading the extracted data should see only
+useful English-language horticultural information.
+```
+
+-----
+
+## FIX 6 — Tag scanning: add front and back capture + cleaning tip
+
+### Fix 6A — Add cleaning tip before capture
+
+On the “New arrival” screen, before any photo is taken, show below the
+dashed upload zone:
+
+```
+💡 Tip: Wipe any soil or moisture off the tag first — cleaner tags read more accurately.
+```
+
+DM Sans 400 11px `#7a9e7e`, italic. Hide this line once a photo is captured.
+
+### Fix 6B — After front photo captured, prompt for back
+
+After the user captures or uploads the front tag photo, the layout updates:
+
+The large dashed zone becomes a smaller thumbnail row with two slots:
+
+```
+FRONT ✓                    BACK (optional)
+[80px thumbnail]           [80px dashed box]
+                           📷 Add back of tag
+```
+
+Below: “The back often has watering and care details the front doesn’t show.”
+DM Sans 400 10px `#7a9e7e` italic.
+
+Below that (as a text link): “This tag only has one side →”
+DM Sans 400 12px `#7a9e7e`. Tapping skips back capture.
+
+The “Read this tag →” terracotta button is visible and active at all times —
+Bailey can proceed with just the front photo whenever she’s ready.
+
+### Fix 6C — Send both images to Claude if both provided
+
+If back photo is provided, send both to Claude in a single messages call:
+
+```javascript
+async function extractFromTag(frontB64, backB64, mimeType) {
+  const content = [];
+
+  content.push({
+    type: 'image',
+    source: { type: 'base64', media_type: mimeType, data: frontB64 }
+  });
+  content.push({ type: 'text', text: 'FRONT of tag:' });
+
+  if (backB64) {
+    content.push({
+      type: 'image',
+      source: { type: 'base64', media_type: mimeType, data: backB64 }
+    });
+    content.push({
+      type: 'text',
+      text: 'BACK of tag — extract all additional care information visible here, especially watering schedules, fertilizer types and timing, and spacing requirements.'
+    });
+  }
+
+  content.push({ type: 'text', text: EXTRACTION_PROMPT });
+
+  return await client.messages.create({
+    model: 'claude-sonnet-4-20250514',
+    max_tokens: 1000,
+    messages: [{ role: 'user', content }]
+  });
+}
+```
+
+Update the extraction prompt opening to:
+
+```
+Extract ALL horticultural information from this plant tag.
+If both front and back images are provided, combine information from
+both into a single complete JSON response. Do not duplicate fields.
+Information from the back (watering schedule, fertilizer, spacing)
+should populate the relevant structured fields, not just all_other_text.
+```
+
+-----
+
+## VERIFICATION CHECKLIST
+
+### Garden snapshot
+
+- [ ] Widget appears on home screen between seasonal card and tasks
+- [ ] Shows up to 3 plants with correct status dots (red/amber/green)
+- [ ] Dot colour matches actual task status for each plant
+- [ ] Plant photos used in 40px circles
+- [ ] Tapping navigates to plant profile
+- [ ] “+ N more” shows when more than 3 plants exist
+- [ ] Empty state shows “Add your first plant →” for new users
+
+### Multiple instances and map
+
+- [ ] Can add Creeping Thyme twice → “Creeping Thyme” and “Creeping Thyme 2”
+- [ ] Third addition → “Creeping Thyme 3” (not “Creeping Thyme 2 3”)
+- [ ] Dragging same plant instance twice → moves it, does not duplicate
+- [ ] Plant tray shows each instance exactly once
+- [ ] Duplicate positions removed from database
+
+### Task count
+
+- [ ] Home screen shows max 3 tasks
+- [ ] Only overdue + today tasks on home (no future dates)
+- [ ] Watering tasks spaced correctly by frequency (not daily)
+- [ ] 3 plants generates approximately 10-15 tasks total (not 50+)
+
+### Settings
+
+- [ ] Placeholder sprout.app email is hidden
+- [ ] Real email shown if user has one
+
+### Bilingual tag extraction
+
+- [ ] “Pivoine”, “Vivace”, “Soleil” not appearing in extracted fields
+- [ ] “Monsieur Jules Elie” retained correctly (proper name)
+- [ ] Care Notes contains only English horticultural information
+
+### Front/back tag capture
+
+- [ ] Cleaning tip appears before photo is taken
+- [ ] Cleaning tip hides after front photo captured
+- [ ] Two-slot thumbnail layout appears after front photo captured
+- [ ] Back photo slot shows “Add back of tag” prompt
+- [ ] “This tag only has one side →” link skips back capture
+- [ ] “Read this tag →” always visible and active
+- [ ] Both images sent to Claude when back provided
+- [ ] Back photo information populates correct fields

@@ -29,28 +29,9 @@ export interface ExtractedPlantData {
   needsFallback: boolean;
 }
 
-export async function extractPlantTag(
-  imageBase64: string,
-  mimeType: string = "image/jpeg"
-): Promise<ExtractedPlantData> {
-  const message = await anthropic.messages.create({
-    model: "claude-sonnet-4-6",
-    max_tokens: 8192,
-    messages: [
-      {
-        role: "user",
-        content: [
-          {
-            type: "image",
-            source: {
-              type: "base64",
-              media_type: mimeType as "image/jpeg" | "image/png" | "image/gif" | "image/webp",
-              data: imageBase64,
-            },
-          },
-          {
-            type: "text",
-            text: `Extract everything from this plant tag image.
+const EXTRACTION_PROMPT = `Extract ALL horticultural information from this plant tag.
+If both front and back images are provided, combine information from both into a single complete JSON response. Do not duplicate fields. Information from the back (watering schedule, fertilizer, spacing) should populate the relevant structured fields, not just allOtherText.
+
 Return this exact JSON — set any unreadable field to null, never guess:
 {
   "commonName": "string or null",
@@ -82,11 +63,65 @@ Return this exact JSON — set any unreadable field to null, never guess:
 Rules:
 - Extract all fields only from what is clearly printed on the tag.
 - For sunRequirements and waterNeeds: first check if they are shown on the tag. If not shown, use your expert knowledge of the identified plant species — never leave these null if you can identify the plant.
-- Set confidence to "high" if you clearly identified the plant, "medium" if you made a reasonable inference, "low" if very uncertain.`,
-          },
-        ],
+- Set confidence to "high" if you clearly identified the plant, "medium" if you made a reasonable inference, "low" if very uncertain.
+
+BILINGUAL TAG HANDLING:
+Many Canadian plant tags include both English and French text.
+Extract care information from ENGLISH text ONLY.
+
+DISCARD entirely (do not include in any field):
+- French translations of English words already captured
+  e.g. "Pivoine" (= Peony), "Vivace" (= Perennial), "Soleil" (= Sun)
+  e.g. "Resiste aux chevreuils" (= Deer resistant)
+  e.g. "Grandes fleurs" (= Large blooms), "En talies" (= Clumping)
+- Lines that are purely "French word / English word" pairs
+- Parenthetical translations like "(French for Perennial)"
+
+KEEP always (even if they look French):
+- Proper cultivar names like "Monsieur Jules Elie" — these are names, not translations
+- Scientific Latin names like "Paeonia lactiflora"
+- Any English-language care instruction, dimension, or feature description
+
+The goal: a Canadian gardener reading the extracted data should see only useful English-language horticultural information.`;
+
+export async function extractPlantTag(
+  imageBase64: string,
+  mimeType: string = "image/jpeg",
+  backImageBase64?: string
+): Promise<ExtractedPlantData> {
+  const content: Parameters<typeof anthropic.messages.create>[0]["messages"][0]["content"] = [];
+
+  content.push({
+    type: "image",
+    source: {
+      type: "base64",
+      media_type: mimeType as "image/jpeg" | "image/png" | "image/gif" | "image/webp",
+      data: imageBase64,
+    },
+  });
+  content.push({ type: "text", text: "FRONT of tag:" });
+
+  if (backImageBase64) {
+    content.push({
+      type: "image",
+      source: {
+        type: "base64",
+        media_type: mimeType as "image/jpeg" | "image/png" | "image/gif" | "image/webp",
+        data: backImageBase64,
       },
-    ],
+    });
+    content.push({
+      type: "text",
+      text: "BACK of tag — extract all additional care information visible here, especially watering schedules, fertilizer types and timing, and spacing requirements.",
+    });
+  }
+
+  content.push({ type: "text", text: EXTRACTION_PROMPT });
+
+  const message = await anthropic.messages.create({
+    model: "claude-sonnet-4-6",
+    max_tokens: 8192,
+    messages: [{ role: "user", content }],
     system:
       "You are a plant identification and care expert. Extract information from plant tag images and supplement with your botanical knowledge. For sun requirements and water needs, always provide a value based on the plant species if you can identify it. Return only valid JSON, no markdown.",
   });
@@ -96,7 +131,6 @@ Rules:
     const data = JSON.parse(text.replace(/```json|```/g, "").trim()) as Omit<ExtractedPlantData, "needsFallback">;
     const nullCount = [
       data.commonName,
-      data.scientificName,
       data.plantType,
       data.sunRequirements,
       data.waterNeeds,

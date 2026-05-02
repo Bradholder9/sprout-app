@@ -55,9 +55,12 @@ export default function AddPlant() {
   const [tagPreview, setTagPreview] = useState<string | null>(null);
   const [tagBase64, setTagBase64] = useState<string | null>(null);
   const [tagMime, setTagMime] = useState<string>("image/jpeg");
+  const [backTagPreview, setBackTagPreview] = useState<string | null>(null);
+  const [backTagBase64, setBackTagBase64] = useState<string | null>(null);
   const [, setExtractedData] = useState<ExtractedPlantData | null>(null);
   const [showSearch, setShowSearch] = useState(false);
   const tagInputRef = useRef<HTMLInputElement>(null);
+  const backTagInputRef = useRef<HTMLInputElement>(null);
 
   // Step B
   const [commonName, setCommonName] = useState("");
@@ -89,10 +92,16 @@ export default function AddPlant() {
     setTagMime(compressed.mimeType);
   };
 
+  const handleBackTagPhoto = async (file: File) => {
+    const compressed = await compressImage(file);
+    setBackTagPreview(URL.createObjectURL(file));
+    setBackTagBase64(compressed.imageBase64);
+  };
+
   const handleExtract = () => {
     if (!tagBase64) return;
     extractTag(
-      { data: { imageBase64: tagBase64, mimeType: tagMime } },
+      { data: { imageBase64: tagBase64, mimeType: tagMime, backImageBase64: backTagBase64 ?? undefined } },
       {
         onSuccess: (data) => {
           setExtractedData(data);
@@ -241,35 +250,103 @@ export default function AddPlant() {
       {/* ── Step A: Tag upload ── */}
       {step === "A" && (
         <div className="px-5 flex flex-col gap-4">
-          {/* Upload zone — 220px tall */}
-          <div
-            className="w-full rounded-2xl border-2 border-dashed border-sage flex flex-col items-center justify-center gap-2 cursor-pointer bg-cream active:bg-[#e8f0e8] transition-colors overflow-hidden"
-            style={{ minHeight: "220px" }}
-            onClick={() => tagInputRef.current?.click()}
-            data-testid="tag-upload-area"
-          >
-            {tagPreview ? (
-              <img src={tagPreview} alt="Tag preview" className="w-full h-full object-cover" style={{ minHeight: "220px" }} />
-            ) : (
-              <>
+
+          {!tagPreview ? (
+            /* Before any photo: large single upload zone */
+            <>
+              <div
+                className="w-full rounded-2xl border-2 border-dashed border-sage flex flex-col items-center justify-center gap-2 cursor-pointer bg-cream active:bg-[#e8f0e8] transition-colors overflow-hidden"
+                style={{ minHeight: "220px" }}
+                onClick={() => tagInputRef.current?.click()}
+                data-testid="tag-upload-area"
+              >
                 <Camera size={32} className="text-sage" />
                 <p className="font-sans text-sm text-sage">Tap to upload or take a photo</p>
-              </>
-            )}
-          </div>
-          <input
-            ref={tagInputRef}
-            type="file"
-            accept="image/*"
-            className="hidden"
-            onChange={(e) => { const f = e.target.files?.[0]; if (f) handleTagPhoto(f); }}
-          />
+              </div>
+              <input
+                ref={tagInputRef}
+                type="file"
+                accept="image/*"
+                className="hidden"
+                onChange={(e) => { const f = e.target.files?.[0]; if (f) handleTagPhoto(f); }}
+              />
+              <p className="font-sans text-[11px] text-sage italic -mt-2">
+                💡 Tip: Wipe any soil or moisture off the tag first — cleaner tags read more accurately.
+              </p>
+              <p className="font-sans text-[12px] text-sage italic -mt-2">
+                The plastic or paper label that came with your plant from the nursery
+              </p>
+            </>
+          ) : (
+            /* After front photo: two-slot layout */
+            <>
+              <div className="flex gap-3">
+                {/* Front slot */}
+                <div className="flex-1 flex flex-col gap-1.5">
+                  <p className="font-sans text-[10px] text-sage uppercase tracking-wide text-center">Front ✓</p>
+                  <div
+                    className="w-full rounded-xl overflow-hidden cursor-pointer"
+                    style={{ height: 80 }}
+                    onClick={() => tagInputRef.current?.click()}
+                    data-testid="tag-upload-area"
+                  >
+                    <img src={tagPreview} alt="Front of tag" className="w-full h-full object-cover" />
+                  </div>
+                  <input
+                    ref={tagInputRef}
+                    type="file"
+                    accept="image/*"
+                    className="hidden"
+                    onChange={(e) => { const f = e.target.files?.[0]; if (f) handleTagPhoto(f); }}
+                  />
+                </div>
+                {/* Back slot */}
+                <div className="flex-1 flex flex-col gap-1.5">
+                  <p className="font-sans text-[10px] text-sage uppercase tracking-wide text-center">Back (optional)</p>
+                  {backTagPreview ? (
+                    <div
+                      className="w-full rounded-xl overflow-hidden cursor-pointer"
+                      style={{ height: 80 }}
+                      onClick={() => backTagInputRef.current?.click()}
+                    >
+                      <img src={backTagPreview} alt="Back of tag" className="w-full h-full object-cover" />
+                    </div>
+                  ) : (
+                    <div
+                      className="w-full rounded-xl border-2 border-dashed border-sage flex flex-col items-center justify-center gap-1 cursor-pointer bg-cream active:bg-[#e8f0e8] transition-colors"
+                      style={{ height: 80 }}
+                      onClick={() => backTagInputRef.current?.click()}
+                    >
+                      <Camera size={18} className="text-sage" />
+                      <p className="font-sans text-[9px] text-sage text-center leading-tight">📷 Add back of tag</p>
+                    </div>
+                  )}
+                  <input
+                    ref={backTagInputRef}
+                    type="file"
+                    accept="image/*"
+                    className="hidden"
+                    onChange={(e) => { const f = e.target.files?.[0]; if (f) handleBackTagPhoto(f); }}
+                  />
+                </div>
+              </div>
+              <p className="font-sans text-[10px] text-sage italic -mt-1">
+                The back often has watering and care details the front doesn't show.
+              </p>
+              {!backTagPreview && (
+                <button
+                  className="font-sans text-[12px] text-left -mt-1"
+                  style={{ color: "#7a9e7e" }}
+                  onClick={handleExtract}
+                  disabled={isWorking}
+                >
+                  This tag only has one side →
+                </button>
+              )}
+            </>
+          )}
 
-          {/* Explainer copy */}
-          <p className="font-sans text-[12px] text-sage italic -mt-2">
-            The plastic or paper label that came with your plant from the nursery
-          </p>
-
+          {/* "Read this tag" — always visible once front is captured */}
           {tagPreview && (
             <button
               className="w-full h-[52px] rounded-[14px] bg-terracotta text-cream font-sans font-medium text-sm active:scale-[0.97] transition-transform"
@@ -277,7 +354,7 @@ export default function AddPlant() {
               disabled={isWorking}
               data-testid="read-tag-button"
             >
-              Read this tag →
+              {extracting ? "Reading tag…" : "Read this tag →"}
             </button>
           )}
 

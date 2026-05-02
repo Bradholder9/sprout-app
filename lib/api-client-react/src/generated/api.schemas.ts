@@ -202,6 +202,7 @@ export interface DashboardSummary {
 export interface ExtractTagBody {
   imageBase64: string;
   mimeType?: string;
+  backImageBase64?: string | null;
 }
 
 export type ExtractedPlantDataConfidence =

@@ -1159,6 +1159,9 @@ components:
           type: string
         mimeType:
           type: string
+        backImageBase64:
+          type: string
+          nullable: true
       required:
         - imageBase64
 

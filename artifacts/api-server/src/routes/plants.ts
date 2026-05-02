@@ -210,9 +210,13 @@ router.post("/plants/:plantId/duplicate", requireAuth, async (req, res) => {
   const sameSpecies = await db.query.plantsTable.findMany({
     where: and(eq(plantsTable.userId, user.id), eq(plantsTable.commonName, source.commonName)),
   });
-  const copyNum = sameSpecies.length + 1;
-  const baseName = source.nickname ?? source.commonName;
-  const newNickname = `${baseName} ${copyNum}`;
+  const base = source.commonName;
+  let maxNum = 1;
+  for (const p of sameSpecies) {
+    const m = (p.nickname ?? "").match(/\s(\d+)$/);
+    if (m) maxNum = Math.max(maxNum, parseInt(m[1]));
+  }
+  const newNickname = `${base} ${maxNum + 1}`;
 
   const [duplicate] = await db.insert(plantsTable).values({
     userId: user.id,

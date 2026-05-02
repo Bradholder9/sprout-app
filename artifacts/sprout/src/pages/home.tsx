@@ -1,4 +1,5 @@
 import { useState, useEffect, useRef } from "react";
+import { useLocation } from "wouter";
 import { format, isToday, isBefore, parseISO, startOfDay, addDays } from "date-fns";
 import {
   useGetDashboardSummary,
@@ -229,6 +230,7 @@ export default function Home() {
     .slice(0, 3);
 
   const pendingCount = activeTasks.length;
+  const [, navigate] = useLocation();
 
   return (
     <div className="min-h-[100dvh] bg-cream pb-20 max-w-[480px] mx-auto">
@@ -308,38 +310,58 @@ export default function Home() {
       )}
 
       {/* ── A7: Garden snapshot ───────────────────────────────────── */}
-      {snapshotPlants.length > 0 && (
-        <div className="px-5 mb-4">
-          <p className="font-sans font-medium text-[11px] text-sage uppercase tracking-wider mb-2">Your garden</p>
-          <div className="flex flex-col gap-2">
-            {snapshotPlants.map(plant => {
-              const isOverduePlant = overdueIds.has(plant.id);
-              const isTodayPlant = todayIds.has(plant.id);
-              const dot = isOverduePlant ? "bg-terracotta" : isTodayPlant ? "bg-amber" : "bg-[#4caf50]";
-              const status = isOverduePlant ? "Needs attention" : isTodayPlant ? "Due today" : "Looking good";
-              return (
-                <div key={plant.id} className="flex items-center gap-3 p-3 rounded-xl bg-parchment border border-border-color">
-                  {plant.displayPhotoUrl ? (
-                    <img src={plant.displayPhotoUrl} alt={plant.nickname ?? plant.commonName} className="w-10 h-10 rounded-full object-cover shrink-0" />
-                  ) : (
-                    <div className="w-10 h-10 rounded-full bg-sage-light flex items-center justify-center shrink-0">
-                      <span className="text-[16px]">🌿</span>
-                    </div>
-                  )}
-                  <div className="flex-1 min-w-0">
-                    <p className="font-sans font-medium text-sm text-forest truncate">{plant.nickname ?? plant.commonName}</p>
-                    <p className="font-sans text-[11px] text-sage truncate">{plant.commonName}</p>
-                  </div>
-                  <div className="flex items-center gap-1.5 shrink-0">
-                    <div className={`w-2 h-2 rounded-full ${dot}`} />
-                    <span className={`font-sans text-[11px] ${isOverduePlant ? "text-terracotta" : isTodayPlant ? "text-amber" : "text-sage"}`}>{status}</span>
-                  </div>
-                </div>
-              );
-            })}
+      <div className="mx-5 mb-4" style={{ marginTop: 10 }}>
+        <div className="rounded-[18px] border border-[#e0d8cc]" style={{ background: "#faf6ef", padding: 14 }}>
+          <div className="flex items-center justify-between">
+            <p className="font-serif font-medium text-[16px] text-forest">Your garden today</p>
+            <p className="font-sans text-[10px] text-sage">{allPlants.length} plant{allPlants.length !== 1 ? "s" : ""}</p>
           </div>
+          {allPlants.length === 0 ? (
+            <p className="font-sans text-[12px] text-sage italic text-center mt-4 pb-1">Add your first plant →</p>
+          ) : (
+            <>
+              <div className="flex gap-2 mt-3">
+                {snapshotPlants.map(plant => {
+                  const isOverduePlant = overdueIds.has(plant.id);
+                  const isTodayPlant = todayIds.has(plant.id);
+                  const dotColor = isOverduePlant ? "#f44336" : isTodayPlant ? "#ff9800" : "#4caf50";
+                  const cellBg = (isOverduePlant || isTodayPlant) ? "#fdf8f0" : "#f4f9f4";
+                  const cellBorder = (isOverduePlant || isTodayPlant) ? "#e8d4b0" : "#b8d8ba";
+                  const statusText = isOverduePlant ? "Overdue" : isTodayPlant ? "Due today" : "All good";
+                  const statusColor = (isOverduePlant || isTodayPlant) ? "#c0572a" : "#7a9e7e";
+                  return (
+                    <button
+                      key={plant.id}
+                      className="flex-1 flex flex-col items-center relative"
+                      style={{ background: cellBg, border: `1px solid ${cellBorder}`, borderRadius: 11, padding: "10px 9px" }}
+                      onClick={() => navigate(`/plant/${plant.id}`)}
+                    >
+                      <div
+                        className="absolute rounded-full border-[1.5px] border-white"
+                        style={{ top: 6, right: 6, width: 7, height: 7, background: dotColor }}
+                      />
+                      {plant.displayPhotoUrl ? (
+                        <img src={plant.displayPhotoUrl} alt="" className="w-10 h-10 rounded-full object-cover mb-1.5" />
+                      ) : (
+                        <div className="w-10 h-10 rounded-full bg-sage-light flex items-center justify-center mb-1.5">
+                          <span className="text-[18px]">🌿</span>
+                        </div>
+                      )}
+                      <p className="font-sans font-semibold text-[9px] text-forest text-center leading-tight line-clamp-2">
+                        {plant.nickname ?? plant.commonName}
+                      </p>
+                      <p className="font-sans text-[8px] text-center mt-0.5" style={{ color: statusColor }}>{statusText}</p>
+                    </button>
+                  );
+                })}
+              </div>
+              {allPlants.length > 3 && (
+                <p className="font-sans text-[10px] text-sage text-center mt-2">+ {allPlants.length - 3} more plants</p>
+              )}
+            </>
+          )}
         </div>
-      )}
+      </div>
 
       {/* ── A8: Today's tasks (max 3) ─────────────────────────────── */}
       <div className="px-5 mt-2">

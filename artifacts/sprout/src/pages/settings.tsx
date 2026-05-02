@@ -337,10 +337,12 @@ export default function Settings() {
         {/* Account */}
         <section>
           <p className="font-sans font-medium text-[11px] text-sage uppercase tracking-wider mb-3">Account</p>
-          <div className="bg-parchment rounded-2xl border border-border-color p-4">
-            <p className="font-sans text-[11px] text-sage uppercase tracking-wide mb-1">Email</p>
-            <p className="font-sans text-sm text-forest">{me?.email ?? "—"}</p>
-          </div>
+          {!/^user_[a-zA-Z0-9]+@sprout\.app$/.test(me?.email ?? "") && me?.email && (
+            <div className="bg-parchment rounded-2xl border border-border-color p-4 mb-3">
+              <p className="font-sans text-[11px] text-sage uppercase tracking-wide mb-1">Email</p>
+              <p className="font-sans text-sm text-forest">{me.email}</p>
+            </div>
+          )}
           <button onClick={() => signOut()}
             className="w-full text-left px-0 py-4 font-sans font-medium text-[14px] text-terracotta"
             data-testid="sign-out">
