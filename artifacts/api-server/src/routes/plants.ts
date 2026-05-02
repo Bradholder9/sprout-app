@@ -188,6 +188,80 @@ router.delete("/plants/:plantId", requireAuth, async (req, res) => {
   res.status(204).send();
 });
 
+router.post("/plants/:plantId/duplicate", requireAuth, async (req, res) => {
+  const user = req.dbUser!;
+  const plantId = parseInt(req.params.plantId as string);
+
+  if (!user.isPremium) {
+    const existing = await db.query.plantsTable.findMany({
+      where: eq(plantsTable.userId, user.id),
+    });
+    if (existing.length >= FREE_PLANT_LIMIT) {
+      res.status(403).json({ error: "You've reached the free plan limit of 5 plants.", upgradeRequired: true });
+      return;
+    }
+  }
+
+  const source = await db.query.plantsTable.findFirst({
+    where: and(eq(plantsTable.id, plantId), eq(plantsTable.userId, user.id)),
+  });
+  if (!source) { res.status(404).json({ error: "Plant not found" }); return; }
+
+  const sameSpecies = await db.query.plantsTable.findMany({
+    where: and(eq(plantsTable.userId, user.id), eq(plantsTable.commonName, source.commonName)),
+  });
+  const copyNum = sameSpecies.length + 1;
+  const baseName = source.nickname ?? source.commonName;
+  const newNickname = `${baseName} ${copyNum}`;
+
+  const [duplicate] = await db.insert(plantsTable).values({
+    userId: user.id,
+    commonName: source.commonName,
+    scientificName: source.scientificName,
+    cultivarName: source.cultivarName,
+    nickname: newNickname,
+    plantType: source.plantType,
+    locationType: source.locationType,
+    sunRequirements: source.sunRequirements,
+    waterNeeds: source.waterNeeds,
+    careNotes: source.careNotes,
+    tagPhotoUrl: source.tagPhotoUrl,
+    plantPhotoUrl: source.plantPhotoUrl,
+    bloomTime: source.bloomTime,
+    bloomColour: source.bloomColour,
+    matureSpread: source.matureSpread,
+    spacing: source.spacing,
+    hardinessZoneOnTag: source.hardinessZoneOnTag,
+    fruitingSeason: source.fruitingSeason,
+    daysToHarvest: source.daysToHarvest,
+    specialFeatures: source.specialFeatures,
+    diseaseResistance: source.diseaseResistance,
+    fertilizerOnTag: source.fertilizerOnTag,
+    soilNotes: source.soilNotes,
+    plantingDepth: source.plantingDepth,
+    plantingInstructions: source.plantingInstructions,
+    growerNotes: source.growerNotes,
+    allOtherText: source.allOtherText,
+    unreadableFields: source.unreadableFields,
+    matureHeightCm: source.matureHeightCm,
+    schedule: source.schedule,
+  }).returning();
+
+  if (source.schedule) {
+    try {
+      let climateProfile = null;
+      if (user.climateProfile) { try { climateProfile = JSON.parse(user.climateProfile); } catch {} }
+      const schedule = JSON.parse(source.schedule);
+      if (climateProfile) {
+        await generateTasksForPlant(duplicate.id, user.id, schedule, climateProfile, source.locationType);
+      }
+    } catch { /* non-fatal */ }
+  }
+
+  const displayPhotoUrl = computeDisplayPhoto(duplicate);
+  res.status(201).json({ ...duplicate, displayPhotoUrl, nextTask: null });
+});
+
 router.post("/plants/:plantId/schedule", requireAuth, async (req, res) => {
   const user = req.dbUser!;
   const plantId = parseInt(req.params.plantId as string);

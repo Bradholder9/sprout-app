@@ -12,6 +12,7 @@ import {
   useGetMe,
   getGetGardenZonesQueryKey,
   getGetMeQueryKey,
+  getListPlantsQueryKey,
 } from "@workspace/api-client-react";
 import type { Plant, GardenZone } from "@workspace/api-client-react";
 import { useQueryClient } from "@tanstack/react-query";
@@ -520,7 +521,7 @@ function ShapeIcon({ type }: { type: BedShape["type"] }) {
 // ── Sketch Canvas ──────────────────────────────────────────────────────────────
 
 function SketchCanvas({
-  zone, allPlants, onSaveSketch, onPlacePlant, onMovePlant, onRemovePlant, lat, lon,
+  zone, allPlants, onSaveSketch, onPlacePlant, onMovePlant, onRemovePlant, onDuplicatePlant, lat, lon,
 }: {
   zone: GardenZone & { positions: ZonePosition[] };
   allPlants: Plant[];
@@ -528,6 +529,7 @@ function SketchCanvas({
   onPlacePlant: (plantId: number, x: number, y: number) => void;
   onMovePlant: (plantId: number, x: number, y: number) => void;
   onRemovePlant: (plantId: number) => void;
+  onDuplicatePlant?: (plant: Plant) => void;
   lat?: number;
   lon?: number;
 }) {
@@ -869,13 +871,13 @@ function SketchCanvas({
           <div className="h-[110px] flex items-center justify-center px-4 text-center">
             <p className="font-sans text-[12px] text-sage">Add plants to your collection, then place them on the map</p>
           </div>
-        ) : placedPlantIds.size >= allPlants.length ? (
-          <div className="h-[110px] flex items-center justify-center">
-            <p className="font-sans text-[12px] text-sage">All plants placed — tap a dot to see care tasks</p>
-          </div>
         ) : (
           <div className="flex flex-col">
-            <p className="font-sans text-[10px] text-sage px-3 pt-2 pb-1">Hold &amp; drag a plant onto the map to place it</p>
+            <p className="font-sans text-[10px] text-sage px-3 pt-2 pb-1">
+              {placedPlantIds.size >= allPlants.length
+                ? "Hold & drag to move · tap ＋ to add another spot"
+                : "Hold & drag a plant onto the map to place it"}
+            </p>
             <div className="flex items-center gap-3 px-3 pb-3 overflow-x-auto scrollbar-hide" style={{ minHeight: 80 }}>
               {allPlants.map(plant => {
                 const isPlaced = placedPlantIds.has(plant.id);
@@ -892,9 +894,17 @@ function SketchCanvas({
                         ? <img src={plant.displayPhotoUrl} alt="" className="w-full h-full object-cover" draggable={false} />
                         : <div className="w-full h-full bg-[#e4ede5] flex items-center justify-center text-[20px]">🌿</div>}
                       {isPlaced && (
-                        <div className="absolute bottom-0 right-0 w-4 h-4 bg-[#4caf50] rounded-full flex items-center justify-center border border-white">
-                          <Check size={8} className="text-white" />
-                        </div>
+                        <>
+                          <div className="absolute bottom-0 right-0 w-4 h-4 bg-[#4caf50] rounded-full flex items-center justify-center border border-white">
+                            <Check size={8} className="text-white" />
+                          </div>
+                          <button
+                            className="absolute top-0 right-0 w-[18px] h-[18px] bg-terracotta rounded-full flex items-center justify-center border border-white z-10"
+                            onPointerDown={e => { e.stopPropagation(); onDuplicatePlant?.(plant); }}
+                          >
+                            <Plus size={9} className="text-white" />
+                          </button>
+                        </>
                       )}
                     </div>
                     <span className="font-sans text-[9px] text-sage text-center" style={{ maxWidth:48, overflow:"hidden", textOverflow:"ellipsis", whiteSpace:"nowrap" }}>
@@ -935,7 +945,7 @@ function SketchCanvas({
 // ── Photo Canvas (canvas_type = "photo" | "plan") ────────────────────────────────
 
 function PhotoCanvas({
-  zone, allPlants, onSavePhotoUrl, onPlacePlant, onMovePlant, onRemovePlant,
+  zone, allPlants, onSavePhotoUrl, onPlacePlant, onMovePlant, onRemovePlant, onDuplicatePlant,
 }: {
   zone: GardenZone & { positions: ZonePosition[] };
   allPlants: Plant[];
@@ -943,6 +953,7 @@ function PhotoCanvas({
   onPlacePlant: (plantId: number, x: number, y: number) => void;
   onMovePlant: (plantId: number, x: number, y: number) => void;
   onRemovePlant: (plantId: number) => void;
+  onDuplicatePlant?: (plant: Plant) => void;
 }) {
   const [editMode, setEditMode]           = useState(false);
   const [ghostPlant, setGhostPlant]       = useState<GhostPlant | null>(null);
@@ -1187,7 +1198,7 @@ function PhotoCanvas({
           <div className="flex flex-col">
             <p className="font-sans text-[10px] text-sage px-3 pt-2 pb-1">
               {placedPlantIds.size >= allPlants.length
-                ? "All plants placed — tap a dot above to see care tasks"
+                ? "Hold & drag to move · tap ＋ to add another spot"
                 : "Hold & drag a plant onto the photo to place it"}
             </p>
             <div className="flex items-center gap-3 px-3 pb-3 overflow-x-auto scrollbar-hide" style={{ minHeight: 80 }}>
@@ -1202,7 +1213,19 @@ function PhotoCanvas({
                   >
                     <div className="relative w-11 h-11 rounded-full overflow-hidden border-2 border-white" style={{ boxShadow:"0 1px 4px rgba(0,0,0,0.15)", opacity: isPlaced ? 0.55 : 1 }}>
                       {plant.displayPhotoUrl ? <img src={plant.displayPhotoUrl} alt="" className="w-full h-full object-cover" draggable={false} /> : <div className="w-full h-full bg-[#e4ede5] flex items-center justify-center text-[20px]">🌿</div>}
-                      {isPlaced && <div className="absolute bottom-0 right-0 w-4 h-4 bg-[#4caf50] rounded-full flex items-center justify-center border border-white"><Check size={8} className="text-white" /></div>}
+                      {isPlaced && (
+                        <>
+                          <div className="absolute bottom-0 right-0 w-4 h-4 bg-[#4caf50] rounded-full flex items-center justify-center border border-white">
+                            <Check size={8} className="text-white" />
+                          </div>
+                          <button
+                            className="absolute top-0 right-0 w-[18px] h-[18px] bg-terracotta rounded-full flex items-center justify-center border border-white z-10"
+                            onPointerDown={e => { e.stopPropagation(); onDuplicatePlant?.(plant); }}
+                          >
+                            <Plus size={9} className="text-white" />
+                          </button>
+                        </>
+                      )}
                     </div>
                     <span className="font-sans text-[9px] text-sage text-center" style={{ maxWidth:48, overflow:"hidden", textOverflow:"ellipsis", whiteSpace:"nowrap" }}>
                       {(plant.nickname ?? plant.commonName).slice(0, 10)}
@@ -1380,6 +1403,15 @@ export default function GardenMapInline() {
   const handleSaveSketch = (data: string) => { if (activeZone) updateZone({ zoneId: activeZone.id, data: { sketch_data: data } }); };
   const handleSavePhotoUrl = (url: string) => { if (activeZone) updateZone({ zoneId: activeZone.id, data: { photo_url: url } }); };
 
+  const handleDuplicate = async (plant: Plant) => {
+    try {
+      const res = await fetch(`/api/plants/${plant.id}/duplicate`, { method: "POST" });
+      if (res.status === 403) return;
+      if (!res.ok) return;
+      await qc.invalidateQueries({ queryKey: getListPlantsQueryKey({}) });
+    } catch { /* silent */ }
+  };
+
   return (
     <div className="flex flex-col min-h-0">
       {/* Zone tab row */}
@@ -1446,6 +1478,7 @@ export default function GardenMapInline() {
             onPlacePlant={handlePlace}
             onMovePlant={handleMove}
             onRemovePlant={handleRemove}
+            onDuplicatePlant={handleDuplicate}
           />
         );
         return (
@@ -1457,6 +1490,7 @@ export default function GardenMapInline() {
             onPlacePlant={handlePlace}
             onMovePlant={handleMove}
             onRemovePlant={handleRemove}
+            onDuplicatePlant={handleDuplicate}
             lat={hasSun ? lat : undefined}
             lon={hasSun ? lon : undefined}
           />
