@@ -550,7 +550,7 @@ function SketchCanvas({
     startW?: number; startH?: number;
   } | null>(null);
   const lpTimer     = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
-  const ghostStart  = useRef<{ x: number; y: number } | null>(null);
+  const ghostStart  = useRef<{ x: number; y: number; plant: Plant; dragging: boolean } | null>(null);
   const saveTimer   = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
 
   const positions = zone.positions as ZonePosition[];
@@ -678,46 +678,45 @@ function SketchCanvas({
     setTaskSheet({ plantId: pos.plantId, name: pos.plant?.nickname ?? pos.plant?.commonName ?? "Plant", photo: pos.plant?.displayPhotoUrl ?? null, tasks });
   };
 
-  // ── Tray drag (ghost) ───────────────────────────────────────────────────────
+  // ── Tray drag — pointer-capture (works reliably on mobile) ──────────────────
 
   const startTrayDrag = (e: React.PointerEvent, plant: Plant) => {
-    ghostStart.current = { x: e.clientX, y: e.clientY };
-    lpTimer.current = setTimeout(() => {
-      setGhostPlant({ plantId: plant.id, name: plant.nickname ?? plant.commonName, photo: plant.displayPhotoUrl ?? null, x: e.clientX, y: e.clientY });
-      ghostStart.current = null;
-    }, 300);
+    e.preventDefault();
+    (e.currentTarget as Element).setPointerCapture(e.pointerId);
+    ghostStart.current = { x: e.clientX, y: e.clientY, plant, dragging: false };
   };
 
-  const cancelTrayDrag = () => {
-    clearTimeout(lpTimer.current);
+  const onTrayPointerMove = (e: React.PointerEvent) => {
+    const gs = ghostStart.current;
+    if (!gs) return;
+    if (!gs.dragging && (Math.abs(e.clientX - gs.x) > 6 || Math.abs(e.clientY - gs.y) > 6)) {
+      gs.dragging = true;
+      setGhostPlant({ plantId: gs.plant.id, name: gs.plant.nickname ?? gs.plant.commonName, photo: gs.plant.displayPhotoUrl ?? null, x: e.clientX, y: e.clientY });
+    } else if (gs.dragging) {
+      setGhostPlant(prev => prev ? { ...prev, x: e.clientX, y: e.clientY } : null);
+    }
+  };
+
+  const onTrayPointerUp = (e: React.PointerEvent) => {
+    const gs = ghostStart.current;
     ghostStart.current = null;
-  };
-
-  useEffect(() => {
-    if (!ghostPlant) return;
-    const onMove = (e: PointerEvent) => setGhostPlant(prev => prev ? { ...prev, x: e.clientX, y: e.clientY } : null);
-    const onUp = (e: PointerEvent) => {
-      if (canvasRef.current) {
-        const rect = canvasRef.current.getBoundingClientRect();
-        if (e.clientX >= rect.left && e.clientX <= rect.right && e.clientY >= rect.top && e.clientY <= rect.bottom) {
-          const x = Math.round(pct(e.clientX - rect.left, rect.width));
-          const y = Math.round(pct(e.clientY - rect.top, rect.height));
-          onPlacePlant(ghostPlant.plantId, Math.max(2, Math.min(98, x)), Math.max(2, Math.min(98, y)));
-          // Check completion
-          const newCount = placedPlantIds.size + (placedPlantIds.has(ghostPlant.plantId) ? 0 : 1);
-          if (newCount >= allPlants.length && allPlants.length > 0) {
-            setBouncing(true);
-            setTimeout(() => setBouncing(false), 600 + allPlants.length * 60);
-            setTrayMapped(true);
-          }
+    if (!gs?.dragging) { setGhostPlant(null); return; }
+    if (canvasRef.current) {
+      const rect = canvasRef.current.getBoundingClientRect();
+      if (e.clientX >= rect.left && e.clientX <= rect.right && e.clientY >= rect.top && e.clientY <= rect.bottom) {
+        const x = Math.max(2, Math.min(98, Math.round(pct(e.clientX - rect.left, rect.width))));
+        const y = Math.max(2, Math.min(98, Math.round(pct(e.clientY - rect.top, rect.height))));
+        onPlacePlant(gs.plant.id, x, y);
+        const newCount = placedPlantIds.size + (placedPlantIds.has(gs.plant.id) ? 0 : 1);
+        if (newCount >= allPlants.length && allPlants.length > 0) {
+          setBouncing(true);
+          setTimeout(() => setBouncing(false), 600 + allPlants.length * 60);
+          setTrayMapped(true);
         }
       }
-      setGhostPlant(null);
-    };
-    window.addEventListener("pointermove", onMove);
-    window.addEventListener("pointerup", onUp);
-    return () => { window.removeEventListener("pointermove", onMove); window.removeEventListener("pointerup", onUp); };
-  }, [ghostPlant, placedPlantIds, allPlants.length, onPlacePlant]);
+    }
+    setGhostPlant(null);
+  };
 
   // Sync shapes when zone changes
   useEffect(() => { setShapes(parseSketch(zone.sketchData)); }, [zone.id]);
@@ -883,10 +882,10 @@ function SketchCanvas({
                 return (
                   <div key={plant.id} className="shrink-0 flex flex-col items-center gap-1"
                     style={{ touchAction: "none" }}
-                    onPointerDown={e => { e.preventDefault(); startTrayDrag(e, plant); }}
-                    onPointerMove={e => { if (ghostStart.current) { const dx = Math.abs(e.clientX - ghostStart.current.x); const dy = Math.abs(e.clientY - ghostStart.current.y); if (dx > 8 || dy > 8) cancelTrayDrag(); } }}
-                    onPointerUp={cancelTrayDrag}
-                    onPointerCancel={cancelTrayDrag}
+                    onPointerDown={e => startTrayDrag(e, plant)}
+                    onPointerMove={onTrayPointerMove}
+                    onPointerUp={onTrayPointerUp}
+                    onPointerCancel={() => { ghostStart.current = null; setGhostPlant(null); }}
                   >
                     <div className="relative w-11 h-11 rounded-full overflow-hidden border-2 border-white" style={{ boxShadow:"0 1px 4px rgba(0,0,0,0.15)", opacity: isPlaced ? 0.55 : 1 }}>
                       {plant.displayPhotoUrl
@@ -956,7 +955,7 @@ function PhotoCanvas({
   const canvasRef   = useRef<HTMLDivElement>(null);
   const dragRef     = useRef<{ plantId: number; startCX: number; startCY: number; startX: number; startY: number } | null>(null);
   const lpTimer     = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
-  const ghostStart  = useRef<{ x: number; y: number } | null>(null);
+  const ghostStart  = useRef<{ x: number; y: number; plant: Plant; dragging: boolean } | null>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
 
   const { mutate: uploadPhoto } = useUploadPlantPhoto();
@@ -1011,38 +1010,41 @@ function PhotoCanvas({
   };
 
   const startTrayDrag = (e: React.PointerEvent, plant: Plant) => {
-    ghostStart.current = { x: e.clientX, y: e.clientY };
-    lpTimer.current = setTimeout(() => {
-      setGhostPlant({ plantId: plant.id, name: plant.nickname ?? plant.commonName, photo: plant.displayPhotoUrl ?? null, x: e.clientX, y: e.clientY });
-      ghostStart.current = null;
-    }, 300);
+    e.preventDefault();
+    (e.currentTarget as Element).setPointerCapture(e.pointerId);
+    ghostStart.current = { x: e.clientX, y: e.clientY, plant, dragging: false };
   };
 
-  const cancelTrayDrag = () => { clearTimeout(lpTimer.current); ghostStart.current = null; };
+  const onTrayPointerMove = (e: React.PointerEvent) => {
+    const gs = ghostStart.current;
+    if (!gs) return;
+    if (!gs.dragging && (Math.abs(e.clientX - gs.x) > 6 || Math.abs(e.clientY - gs.y) > 6)) {
+      gs.dragging = true;
+      setGhostPlant({ plantId: gs.plant.id, name: gs.plant.nickname ?? gs.plant.commonName, photo: gs.plant.displayPhotoUrl ?? null, x: e.clientX, y: e.clientY });
+    } else if (gs.dragging) {
+      setGhostPlant(prev => prev ? { ...prev, x: e.clientX, y: e.clientY } : null);
+    }
+  };
 
-  useEffect(() => {
-    if (!ghostPlant) return;
-    const onMove = (e: PointerEvent) => setGhostPlant(prev => prev ? { ...prev, x: e.clientX, y: e.clientY } : null);
-    const onUp   = (e: PointerEvent) => {
-      if (canvasRef.current) {
-        const rect = canvasRef.current.getBoundingClientRect();
-        if (e.clientX >= rect.left && e.clientX <= rect.right && e.clientY >= rect.top && e.clientY <= rect.bottom) {
-          const x = Math.max(2, Math.min(98, Math.round(pct(e.clientX - rect.left, rect.width))));
-          const y = Math.max(2, Math.min(98, Math.round(pct(e.clientY - rect.top, rect.height))));
-          onPlacePlant(ghostPlant.plantId, x, y);
-          const newCount = placedPlantIds.size + (placedPlantIds.has(ghostPlant.plantId) ? 0 : 1);
-          if (newCount >= allPlants.length && allPlants.length > 0) {
-            setBouncing(true); setTimeout(() => setBouncing(false), 600 + allPlants.length * 60);
-            setTrayMapped(true);
-          }
+  const onTrayPointerUp = (e: React.PointerEvent) => {
+    const gs = ghostStart.current;
+    ghostStart.current = null;
+    if (!gs?.dragging) { setGhostPlant(null); return; }
+    if (canvasRef.current) {
+      const rect = canvasRef.current.getBoundingClientRect();
+      if (e.clientX >= rect.left && e.clientX <= rect.right && e.clientY >= rect.top && e.clientY <= rect.bottom) {
+        const x = Math.max(2, Math.min(98, Math.round(pct(e.clientX - rect.left, rect.width))));
+        const y = Math.max(2, Math.min(98, Math.round(pct(e.clientY - rect.top, rect.height))));
+        onPlacePlant(gs.plant.id, x, y);
+        const newCount = placedPlantIds.size + (placedPlantIds.has(gs.plant.id) ? 0 : 1);
+        if (newCount >= allPlants.length && allPlants.length > 0) {
+          setBouncing(true); setTimeout(() => setBouncing(false), 600 + allPlants.length * 60);
+          setTrayMapped(true);
         }
       }
-      setGhostPlant(null);
-    };
-    window.addEventListener("pointermove", onMove);
-    window.addEventListener("pointerup", onUp);
-    return () => { window.removeEventListener("pointermove", onMove); window.removeEventListener("pointerup", onUp); };
-  }, [ghostPlant, placedPlantIds, allPlants.length, onPlacePlant]);
+    }
+    setGhostPlant(null);
+  };
 
   const canvasType = zone.canvasType ?? "photo";
   const uploadLabel = canvasType === "plan" ? "Upload your garden plan" : "Add a photo of this area";
@@ -1193,9 +1195,10 @@ function PhotoCanvas({
                 const isPlaced = placedPlantIds.has(plant.id);
                 return (
                   <div key={plant.id} className="shrink-0 flex flex-col items-center gap-1" style={{ touchAction:"none" }}
-                    onPointerDown={e => { e.preventDefault(); startTrayDrag(e, plant); }}
-                    onPointerMove={e => { if (ghostStart.current) { if (Math.abs(e.clientX - ghostStart.current.x) > 8 || Math.abs(e.clientY - ghostStart.current.y) > 8) cancelTrayDrag(); } }}
-                    onPointerUp={cancelTrayDrag} onPointerCancel={cancelTrayDrag}
+                    onPointerDown={e => startTrayDrag(e, plant)}
+                    onPointerMove={onTrayPointerMove}
+                    onPointerUp={onTrayPointerUp}
+                    onPointerCancel={() => { ghostStart.current = null; setGhostPlant(null); }}
                   >
                     <div className="relative w-11 h-11 rounded-full overflow-hidden border-2 border-white" style={{ boxShadow:"0 1px 4px rgba(0,0,0,0.15)", opacity: isPlaced ? 0.55 : 1 }}>
                       {plant.displayPhotoUrl ? <img src={plant.displayPhotoUrl} alt="" className="w-full h-full object-cover" draggable={false} /> : <div className="w-full h-full bg-[#e4ede5] flex items-center justify-center text-[20px]">🌿</div>}
