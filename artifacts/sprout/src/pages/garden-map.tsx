@@ -1071,7 +1071,6 @@ function PhotoCanvas({
             ref={fileInputRef}
             type="file"
             accept="image/*"
-            capture={canvasType === "photo" ? "environment" : undefined}
             onChange={handleFileChange}
             className="hidden"
           />
@@ -1222,7 +1221,7 @@ function PhotoCanvas({
         </div>
       )}
       {taskSheet && <TaskSheet info={taskSheet} onClose={() => setTaskSheet(null)} />}
-      <input ref={fileInputRef} type="file" accept="image/*" capture={canvasType === "photo" ? "environment" : undefined} onChange={handleFileChange} className="hidden" />
+      <input ref={fileInputRef} type="file" accept="image/*" onChange={handleFileChange} className="hidden" />
 
       <style>{`
         @keyframes bounce-plant {

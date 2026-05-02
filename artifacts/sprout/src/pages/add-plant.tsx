@@ -261,7 +261,6 @@ export default function AddPlant() {
             ref={tagInputRef}
             type="file"
             accept="image/*"
-            capture="environment"
             className="hidden"
             onChange={(e) => { const f = e.target.files?.[0]; if (f) handleTagPhoto(f); }}
           />
@@ -461,7 +460,6 @@ export default function AddPlant() {
               ref={plantInputRef}
               type="file"
               accept="image/*"
-              capture="environment"
               className="hidden"
               onChange={(e) => { const f = e.target.files?.[0]; if (f) handlePlantPhoto(f); }}
             />
