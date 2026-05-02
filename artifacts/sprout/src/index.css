@@ -1,5 +1,5 @@
 @layer theme, base, clerk, components, utilities;
-@import url('https://fonts.googleapis.com/css2?family=Playfair+Display:wght@500;600&family=DM+Sans:wght@400;500&display=swap');
+@import url('https://fonts.googleapis.com/css2?family=Cormorant+Garamond:ital,wght@0,400;0,500;0,600;1,400;1,500&family=DM+Sans:wght@400;500;600&display=swap');
 @import "tailwindcss";
 @import "tw-animate-css";
 @plugin "@tailwindcss/typography";
@@ -56,7 +56,7 @@
   --color-destructive-border: #dc2626;
 
   --font-sans: 'DM Sans', sans-serif;
-  --font-serif: 'Playfair Display', serif;
+  --font-serif: 'Cormorant Garamond', serif;
   --font-mono: Menlo, monospace;
 
   --radius-sm: calc(var(--radius) - 4px);
@@ -67,19 +67,21 @@
 
 /* LIGHT MODE */
 :root {
-  --cream: #f5f0e8;
-  --forest: #1a3a2a;
-  --forest-mid: #2d5a3d;
-  --sage: #8aab8c;
-  --sage-light: #e8f0e8;
-  --terracotta: #c4622d;
+  --cream: #f4ede0;
+  --forest: #1c3a28;
+  --forest-mid: #2a5438;
+  --forest-3: #3d7a52;
+  --sage: #7a9e7e;
+  --sage-light: #e4ede5;
+  --terracotta: #c0572a;
   --terracotta-light: #fdf0e8;
-  --parchment: #ffffff;
-  --border-color: #e8e4de;
-  --amber: #d4922a;
-  --water-blue: #ddeef5;
-  --feed-amber: #fdf0dc;
-  --prune-green: #e8f0e0;
+  --parchment: #faf6ef;
+  --border-color: #e0d8cc;
+  --amber: #c97d1a;
+  --amber-light: #fdf2dc;
+  --water-blue: #ddf0f7;
+  --feed-amber: #fdf2dc;
+  --prune-green: #e4ede5;
 
   --button-outline: rgba(0,0,0, .10);
   --badge-outline: rgba(0,0,0, .05);

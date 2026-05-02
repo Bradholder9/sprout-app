@@ -127,4 +127,90 @@ Return this exact JSON:
   }
 });
 
+// Per-user weekly cache for home summary
+const homeSummaryCache = new Map<string, { data: unknown; week: string }>();
+
+function getISOWeek(date: Date): string {
+  const d = new Date(Date.UTC(date.getFullYear(), date.getMonth(), date.getDate()));
+  const day = d.getUTCDay() || 7;
+  d.setUTCDate(d.getUTCDate() + 4 - day);
+  const yearStart = new Date(Date.UTC(d.getUTCFullYear(), 0, 1));
+  const week = Math.ceil((((d.getTime() - yearStart.getTime()) / 86400000) + 1) / 7);
+  return `${d.getUTCFullYear()}-W${week}`;
+}
+
+router.post("/ai/home-summary", requireAuth, async (req, res) => {
+  const user = req.dbUser!;
+  const weekKey = getISOWeek(new Date());
+  const cacheKey = `${user.id}-${weekKey}`;
+
+  const cached = homeSummaryCache.get(cacheKey);
+  if (cached && cached.week === weekKey) {
+    res.json(cached.data);
+    return;
+  }
+
+  let climateProfile = null;
+  if (user.climateProfile) {
+    try { climateProfile = JSON.parse(user.climateProfile); } catch {}
+  }
+
+  if (!climateProfile) {
+    res.status(400).json({ error: "Climate profile required." });
+    return;
+  }
+
+  const plants = await db.query.plantsTable.findMany({
+    where: eq(plantsTable.userId, user.id),
+    columns: { commonName: true, nickname: true },
+  });
+  const plantNames = plants.map((p) => p.nickname ?? p.commonName);
+  const now = new Date();
+  const monthName = now.toLocaleString("default", { month: "long" });
+  const monthIndex = now.getMonth();
+  const season = [2, 3, 4].includes(monthIndex) ? "spring"
+    : [5, 6, 7].includes(monthIndex) ? "summer"
+    : [8, 9, 10].includes(monthIndex) ? "fall" : "winter";
+
+  const cp = climateProfile as {
+    zone?: string;
+    displayName?: string;
+    country?: string;
+    growingSeasonDays?: number;
+    climateDescription?: string;
+  };
+  const city = cp.displayName ?? "your area";
+
+  try {
+    const message = await anthropic.messages.create({
+      model: "claude-sonnet-4-6",
+      max_tokens: 512,
+      messages: [{
+        role: "user",
+        content: `Garden: ${plantNames.length > 0 ? plantNames.join(", ") : "no plants yet"}
+Zone: ${cp.zone ?? "unknown"}. City: ${city}. Season: ${season}. Month: ${monthName}. Date: ${now.toISOString().split("T")[0]}.
+
+Return this exact JSON — no markdown, no preamble:
+{
+  "weekly_summary": "2-3 sentence weekly garden summary. Warm, knowledgeable friend tone. Mention specific plant names. Max 45 words. No generic advice.",
+  "seasonal_headline": "1 sentence: what's happening in the garden right now. Max 15 words.",
+  "seasonal_subtext": "1 sentence actionable care note. Max 15 words.",
+  "season": "${season}"
+}`,
+      }],
+      system: "You are a master gardener. Return only valid JSON matching the exact schema provided.",
+    });
+
+    const text = message.content[0].type === "text" ? message.content[0].text : "{}";
+    const data = JSON.parse(text);
+
+    if (homeSummaryCache.size > 500) homeSummaryCache.clear();
+    homeSummaryCache.set(cacheKey, { data, week: weekKey });
+    res.json(data);
+  } catch (err: unknown) {
+    req.log.error({ err }, "Failed to generate home summary");
+    res.status(500).json({ error: "Could not generate summary." });
+  }
+});
+
 export default router;

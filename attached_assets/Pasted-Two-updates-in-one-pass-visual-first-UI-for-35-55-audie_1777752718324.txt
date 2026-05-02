@@ -1,0 +1,741 @@
+Two updates in one pass: visual-first UI for 35-55 audience + sun awareness features
+This prompt covers two things:
+
+Complete UI redesign replacing gamified elements with progress-focused,
+visual-first design appropriate for Bailey's audience
+Sun intelligence features using the SunCalc library (no API key, no server calls)
+
+Work through every section in order. The sun features are integrated into
+the layout spec so you know exactly where each component lives.
+
+PART A — HOME SCREEN COMPLETE REBUILD
+Remove entirely from home screen:
+
+Any streak card or streak counter
+Any XP bar or "growing points" bar
+Any level indicator (Green Thumb, Seed Sower etc.)
+Any badge display
+Any "earn points today" section
+"Day streak" language anywhere on this screen
+
+Install SunCalc first (needed for Step A5 below)
+bashnpm install suncalc
+Or via CDN in the frontend:
+html<script src="https://cdnjs.cloudflare.com/ajax/libs/suncalc/1.9.0/suncalc.min.js"></script>
+Create /client/src/utils/sunCalc.js
+javascriptimport SunCalc from 'suncalc';
+
+// ── DAILY DATA ─────────────────────────────────────────────────
+
+export function getDailyData(lat, lon, date = new Date()) {
+  const times = SunCalc.getTimes(date, lat, lon);
+  const dayLengthMs = times.sunset - times.sunrise;
+  const dayLengthHours = dayLengthMs / (1000 * 60 * 60);
+
+  return {
+    sunrise: formatTime(times.sunrise),
+    sunset: formatTime(times.sunset),
+    solar_noon: formatTime(times.solarNoon),
+    day_length_hours: Math.round(dayLengthHours * 10) / 10,
+    day_length_formatted: formatDayLength(dayLengthHours),
+    is_daytime: new Date() > times.sunrise && new Date() < times.sunset,
+    sunrise_raw: times.sunrise,
+    sunset_raw: times.sunset
+  };
+}
+
+// ── CURRENT SUN POSITION ──────────────────────────────────────
+
+export function getCurrentSunPosition(lat, lon) {
+  const pos = SunCalc.getPosition(new Date(), lat, lon);
+  const azimuthDeg = (pos.azimuth * 180 / Math.PI + 180) % 360;
+  const elevationDeg = pos.altitude * 180 / Math.PI;
+
+  return {
+    azimuth_deg: Math.round(azimuthDeg),
+    elevation_deg: Math.round(elevationDeg * 10) / 10,
+    direction: azimuthToCardinal(azimuthDeg),
+    direction_short: azimuthToCardinalShort(azimuthDeg),
+    is_above_horizon: elevationDeg > 0,
+    intensity: elevationDeg > 40 ? 'high' : elevationDeg > 15 ? 'medium' : 'low',
+    rotation_deg: Math.round(azimuthDeg),
+    opacity: Math.min(1, Math.max(0.3, elevationDeg / 45))
+  };
+}
+
+// ── SEASONAL ANALYSIS ─────────────────────────────────────────
+
+export function getSeasonalSunData(lat, lon, facingDirection) {
+  const year = new Date().getFullYear();
+  const seasonDates = {
+    spring: new Date(year, 2, 21),
+    summer: new Date(year, 5, 21),
+    fall:   new Date(year, 8, 21),
+    winter: new Date(year, 11, 21)
+  };
+
+  const seasonal = {};
+  for (const [season, date] of Object.entries(seasonDates)) {
+    const times = SunCalc.getTimes(date, lat, lon);
+    const noonPos = SunCalc.getPosition(times.solarNoon, lat, lon);
+    const dayHours = (times.sunset - times.sunrise) / 3600000;
+    const noonAzimuth = (noonPos.azimuth * 180 / Math.PI + 180) % 360;
+    const noonElevation = noonPos.altitude * 180 / Math.PI;
+    const usableHours = estimateUsableSunHours(dayHours, facingDirection, season);
+
+    seasonal[season] = {
+      day_length_hours: Math.round(dayHours * 10) / 10,
+      noon_elevation_deg: Math.round(noonElevation),
+      noon_direction: azimuthToCardinal(noonAzimuth),
+      estimated_sun_hours: usableHours,
+      sun_category: usableHours >= 6 ? 'full_sun' : usableHours >= 3 ? 'partial_sun' : 'full_shade'
+    };
+  }
+
+  return {
+    facing_direction: facingDirection,
+    seasonal,
+    summary: buildSeasonalSummary(seasonal, facingDirection),
+    planting_guidance: buildPlantingGuidance(seasonal, facingDirection)
+  };
+}
+
+// ── LIVE SUN ARROW DATA ───────────────────────────────────────
+
+export function getLiveSunArrow(lat, lon) {
+  const pos = getCurrentSunPosition(lat, lon);
+  const daily = getDailyData(lat, lon);
+
+  if (!pos.is_above_horizon) {
+    return {
+      visible: false,
+      message: `Sun sets at ${daily.sunset} · Rises tomorrow at ${daily.sunrise}`
+    };
+  }
+
+  return {
+    visible: true,
+    azimuth_deg: pos.azimuth_deg,
+    elevation_deg: pos.elevation_deg,
+    direction: pos.direction,
+    direction_short: pos.direction_short,
+    intensity: pos.intensity,
+    rotation_deg: pos.rotation_deg,
+    opacity: pos.opacity,
+    sunrise: daily.sunrise,
+    sunset: daily.sunset,
+    day_length_formatted: daily.day_length_formatted,
+    message: `Sun is ${pos.direction_short} at ${pos.elevation_deg}° above the horizon`
+  };
+}
+
+// ── MONTHLY DAY LENGTH (for Memory tab chart) ─────────────────
+
+export function getMonthlyDayLengths(lat, lon) {
+  const year = new Date().getFullYear();
+  return Array.from({ length: 12 }, (_, i) => {
+    const date = new Date(year, i, 21);
+    const times = SunCalc.getTimes(date, lat, lon);
+    const hours = (times.sunset - times.sunrise) / 3600000;
+    return {
+      month: date.toLocaleString('en-CA', { month: 'short' }),
+      month_index: i,
+      hours: Math.round(hours * 10) / 10,
+      season: [2,3,4].includes(i) ? 'spring' : [5,6,7].includes(i) ? 'summer'
+        : [8,9,10].includes(i) ? 'fall' : 'winter'
+    };
+  });
+}
+
+// ── SUN MATCH FOR PLANT PROFILE ───────────────────────────────
+
+export function assessSunMatch(plantSunNeeds, zoneSunCategory) {
+  if (!plantSunNeeds || !zoneSunCategory) return null;
+  if (plantSunNeeds === zoneSunCategory) {
+    return { icon: '✓', label: 'Great match for this zone', type: 'good' };
+  }
+  const compatible = [
+    ['full_sun', 'partial_sun'], ['partial_sun', 'full_sun'], ['partial_sun', 'full_shade']
+  ];
+  if (compatible.some(([a, b]) => a === plantSunNeeds && b === zoneSunCategory)) {
+    return { icon: '⚠', label: 'May need extra attention in this zone', type: 'warning' };
+  }
+  return { icon: '⚠', label: 'Sun levels may not be ideal — monitor closely', type: 'warning' };
+}
+
+// ── HELPERS ───────────────────────────────────────────────────
+
+function estimateUsableSunHours(dayHours, facing, season) {
+  const fractions = {
+    south:  { spring:0.80, summer:0.75, fall:0.80, winter:0.70 },
+    north:  { spring:0.25, summer:0.35, fall:0.25, winter:0.10 },
+    east:   { spring:0.55, summer:0.50, fall:0.55, winter:0.45 },
+    west:   { spring:0.55, summer:0.55, fall:0.50, winter:0.40 },
+    mixed:  { spring:0.55, summer:0.55, fall:0.50, winter:0.40 }
+  };
+  const key = (facing || 'mixed').toLowerCase();
+  const fraction = fractions[key]?.[season] ?? fractions.mixed[season];
+  return Math.round(dayHours * fraction * 10) / 10;
+}
+
+function buildSeasonalSummary(seasonal, facing) {
+  const sh = seasonal.summer.estimated_sun_hours;
+  const wh = seasonal.winter.estimated_sun_hours;
+  const dir = facing || 'mixed';
+  if (dir === 'south') return `South-facing zones get the most sun — approximately ${sh}h in summer, ${wh}h in winter. Ideal for sun-loving plants.`;
+  if (dir === 'north') return `North-facing zones receive limited direct sun — approximately ${sh}h in summer, as little as ${wh}h in winter. Best for shade-tolerant plants.`;
+  if (dir === 'east') return `East-facing zones get morning sun and afternoon shade — approximately ${sh}h in summer. Great for plants that prefer bright light without harsh afternoon heat.`;
+  if (dir === 'west') return `West-facing zones receive afternoon sun — approximately ${sh}h in summer. Good for heat-tolerant plants; afternoon sun increases water needs.`;
+  return `This area receives approximately ${sh}h of sun in summer and ${wh}h in winter, depending on obstructions.`;
+}
+
+function buildPlantingGuidance(seasonal, facing) {
+  const category = seasonal.summer.sun_category;
+  return {
+    sun_category: category,
+    label: category === 'full_sun' ? 'Full sun' : category === 'partial_sun' ? 'Partial sun' : 'Shade',
+    emoji: category === 'full_sun' ? '☀️' : category === 'partial_sun' ? '🌤️' : '🌥️',
+    best_for: category === 'full_sun'
+      ? ['Tomatoes', 'Lavender', 'Roses', 'Basil', 'Peppers', 'Dahlias']
+      : category === 'partial_sun'
+      ? ['Hostas', 'Astilbe', 'Lettuce', 'Spinach', 'Impatiens', 'Mint']
+      : ['Hostas', 'Ferns', 'Hellebores', 'Coral bells', 'Astilbe'],
+    watering_note: (facing === 'west' || facing === 'south')
+      ? 'Afternoon sun increases water demand — check soil more frequently in summer.'
+      : facing === 'north'
+      ? 'Shade reduces evaporation — water less frequently and watch for overwatering.'
+      : null
+  };
+}
+
+function azimuthToCardinal(deg) {
+  const d = ['North','NNE','Northeast','ENE','East','ESE','Southeast','SSE',
+             'South','SSW','Southwest','WSW','West','WNW','Northwest','NNW'];
+  return d[Math.round(deg / 22.5) % 16];
+}
+
+function azimuthToCardinalShort(deg) {
+  const d = ['N','NNE','NE','ENE','E','ESE','SE','SSE','S','SSW','SW','WSW','W','WNW','NW','NNW'];
+  return d[Math.round(deg / 22.5) % 16];
+}
+
+function formatTime(date) {
+  if (!date || isNaN(date)) return '--';
+  return date.toLocaleTimeString('en-CA', { hour:'numeric', minute:'2-digit', hour12:true });
+}
+
+function formatDayLength(hours) {
+  return `${Math.floor(hours)}h ${Math.round((hours % 1) * 60)}m`;
+}
+
+export default { getDailyData, getCurrentSunPosition, getSeasonalSunData,
+                 getLiveSunArrow, getMonthlyDayLengths, assessSunMatch };
+
+Home screen layout — exact order, no deviations
+A1. Status bar with Sprout wordmark
+Left: time. Centre: "🌿 Sprout" Cormorant Garamond 600 15px #1c3a28
+letter-spacing 0.08em. Right: battery/wifi icons.
+A2. Greeting block
+Eyebrow: DM Sans 500 10px sage uppercase letter-spaced — "WEDNESDAY, APRIL 30"
+Heading: Cormorant Garamond 500 27px #1c3a28 — "Good morning, [first name] 🌱"
+No period at end.
+A3. AI weekly summary
+Generated by Claude once per week, cached 7 days per user.
+Claude prompt:
+Write a 2-3 sentence weekly garden summary for a gardener in [city], Zone [zone].
+Plants: [list]. Week: [date range]. Season: [season].
+Tone: warm, knowledgeable friend. Mention specific plant names.
+Maximum 45 words. No generic advice.
+Display: Cormorant Garamond 400 italic 13px sage, line-height 1.6.
+No card — sits on cream. Thin bottom border #e0d8cc below.
+A4. Climate pill
+Forest bg #1c3a28, fully rounded, padding 5px 12px, margin-top 10px.
+"Zone [X]" · dot · "[City], [Province]" · dot · "[N] growing days"
+DM Sans 500 10px #a8c9aa. Dots 3px #7a9e7e.
+A5. Sun strip (NEW — uses SunCalc)
+Sits directly on cream background. No card wrapper.
+Margin-top: 12px. Padding: 10px 0.
+Bottom border: 1px #e0d8cc.
+Four items in a horizontal flex row, evenly spaced, with 1px #e0d8cc
+dividers between them:
+Item 1: 🌅 + sunrise time value + "SUNRISE" label
+Item 2: ☀️ + day length (e.g. "14h 23m") + "DAYLIGHT" label
+Item 3: 🌇 + sunset time value + "SUNSET" label
+Item 4: ⏱ + countdown (e.g. "3h 14m") + "UNTIL SUNSET" label
+(changes to "UNTIL SUNRISE" and next sunrise countdown when nighttime)
+Each item: flex column, align-items centre, gap 3px.
+Value: DM Sans 500 13px #1c3a28.
+Label: DM Sans 500 9px #7a9e7e uppercase letter-spacing 0.08em.
+Countdown updates every minute via setInterval.
+Day data calculated via getDailyData(lat, lon) from sunCalc.js.
+Refresh at midnight — store last-calculated date and recalculate when date changes.
+Lat/lon from user's stored climate_profile.
+javascript// Implementation in HomeScreen component:
+import { getDailyData } from '../utils/sunCalc';
+
+const { lat, lon } = climateProfile;
+const [sunData, setSunData] = useState(() => getDailyData(lat, lon));
+const [countdown, setCountdown] = useState('');
+
+// Refresh at midnight
+useEffect(() => {
+  const now = new Date();
+  const midnight = new Date(now); midnight.setHours(24,0,0,0);
+  const timer = setTimeout(() => setSunData(getDailyData(lat, lon)), midnight - now);
+  return () => clearTimeout(timer);
+}, [lat, lon]);
+
+// Countdown updates every minute
+useEffect(() => {
+  const update = () => {
+    const now = new Date();
+    const target = sunData.is_daytime ? sunData.sunset_raw : sunData.sunrise_raw;
+    const diff = target - now;
+    if (diff <= 0) { setCountdown('--'); return; }
+    const h = Math.floor(diff / 3600000);
+    const m = Math.floor((diff % 3600000) / 60000);
+    setCountdown(h > 0 ? `${h}h ${m}m` : `${m}m`);
+  };
+  update();
+  const interval = setInterval(update, 60000);
+  return () => clearInterval(interval);
+}, [sunData]);
+A6. Seasonal intelligence card
+Forest gradient background: linear-gradient(135deg, #0e2018 0%, #1c3a28 65%, #2a5438 100%)
+Border-radius: 18px. Padding: 16px. Margin-top: 12px.
+Top row: "[Season] · Zone [X]" Cormorant Garamond 400 italic 13px #a8c9aa left.
+Date: DM Sans 400 10px #5a7a62 right.
+Headline: Cormorant Garamond 500 20px white, line-height 1.3.
+Sub-text: DM Sans 400 11px #7a9e7e, line-height 1.5.
+Both generated by Claude:
+Write a 2-sentence seasonal garden headline for [city], Zone [zone], [season].
+Plants: [list]. Today: [date].
+Line 1: What's happening now (direct, 1 sentence).
+Line 2: One actionable care note (1 sentence).
+Maximum 30 words. Warm, not corporate.
+Cache per user per week.
+A7. Garden snapshot — visual plant health grid
+White card #faf6ef, 1px border #e0d8cc, 18px radius, 14px padding.
+Margin-top: 10px.
+Header: "Your garden today" Cormorant Garamond 500 16px forest left.
+"[N] plants" DM Sans 400 10px sage right.
+Up to 3 plant health cards in a horizontal flex row (gap 8px).
+Show the 3 most urgent: overdue first, then due today, then alphabetical.
+Below row if more than 3: "+ [N] more plants" DM Sans 400 10px sage.
+Each plant card (flex 1):
+Background and border:
+Overdue task: #fdf8f0, border #e8d4b0
+Due today: #fdf8f0, border #e8d4b0
+All good: #f4f9f4, border #b8d8ba
+Border-radius 11px. Padding 10px 9px. Flex column, align centre.
+Position relative (for dot).
+Status dot: absolute top-right 6px, 7px diameter, 1.5px white border.
+Red #f44336 = task overdue
+Amber #ff9800 = task due today
+Green #4caf50 = all on track
+Plant photo: 40px circle, display_photo_url, object-fit cover.
+Fallback: plant emoji or leaf icon in sage on cream bg.
+Plant name: DM Sans 600 9px #1c3a28, text-align centre, max 2 lines.
+Task status: DM Sans 400 8px, text-align centre.
+Urgent (overdue/today): #c0572a e.g. "Water now" / "Feed this week"
+Good: #7a9e7e "All good"
+A8. Today's tasks — max 3
+Section label: "To do today" DM Sans 600 10px #7a9e7e uppercase letter-spaced.
+Margin-top: 14px.
+Each task card: white #faf6ef, 1px border #e0d8cc, 14px radius.
+Padding: 12px 14px. Flex row, gap 12px. Margin-bottom: 7px.
+Left icon: 36px square, 10px radius, category background colour.
+💧 water → #ddf0f7
+🌿 feed → #fdf2dc
+✂️ prune → #e4ede5
+🌱 seasonal → #e4ede5
+Middle (flex 1):
+Plant ID: DM Sans 500 10px sage uppercase "ROMA TOMATO · PATIO"
+Task name: DM Sans 500 13px #1c3a28
+Task detail: DM Sans 400 11px sage, max 2 lines, overflow hidden.
+If summer + outdoor watering task: append " · Best watered early morning or evening"
+to the detail text (from sun intelligence awareness).
+Right: completion circle 24px, 1.5px border #b8d8ba.
+On tap: checkmark SVG stroke animates in (300ms), circle fills forest.
+Card fades + slides up (opacity 0, translateY -8px, 250ms). Task marked done in DB.
+If no tasks today: centred Cormorant Garamond 400 italic 13px sage:
+"Nothing due today — your garden is all good ✓"
+A9. Week shape strip
+White card #faf6ef, 1px border #e0d8cc, 14px radius, 12px 14px padding.
+Margin-top: 10px.
+Header row: "This week" Cormorant Garamond 500 15px forest left.
+Date range DM Sans 400 10px sage right.
+7 day columns — flex row:
+Each: flex 1, column, align centre, gap 4px.
+Day label: DM Sans 500 8px sage uppercase.
+Day bar: height 28px, width 100%, border-radius 4px.
+Past completed: #1c3a28
+Today: #c0572a
+Future with tasks: #e4ede5, 1px border #c8d4c8
+Future empty: border only #e0d8cc
+
+PART B — PLANT PROFILE COMPLETE REBUILD
+Remove: four-tab system (Watering, Feeding, Pruning, Seasonal)
+Remove: badge system, any gamification element
+Remove: any blue chip badges — all attribute chips use sage-light/sage only
+B1. Photo timeline
+Section label: "Your photos" DM Sans 600 10px sage uppercase. Margin-top: 4px.
+Horizontal scroll row. No visible scrollbar.
+Each frame: flex-shrink 0, column, gap 4px.
+Photo: 90×90px, 12px radius, object-fit cover.
+Latest: 2px forest border #1c3a28
+Tag photo: cream-2 background #ede5d4
+Others: no border
+Label: DM Sans 500 9px sage centred.
+Latest: DM Sans 600 9px forest "Today"
+Tag: sage "Tag · [Month Day]"
+Others: sage "[Month Day]"
+Add photo slot at end: 90×90px, 1.5px dashed sage border, cream bg #faf6ef.
+📷 icon 20px centred. "Add photo" DM Sans 400 8px sage.
+Tap: open camera/photo picker, save to plant timeline.
+Scientific name below: DM Sans 400 11px sage italic, text-align centre, margin-top 7px.
+B2. Quick stats — 3 icon cards (NO blue chips)
+3-column grid. Margin: 11px 0.
+Each card: white #faf6ef, 1px border #e0d8cc, 11px radius, 9px 8px padding.
+Flex column, align centre, gap 4px.
+Icon: 18px emoji. Label: DM Sans 500 9px sage centred.
+Stats: sun requirements, water needs, plant type/lifespan.
+Warm labels: "Full sun" not "full_sun", "Low water" not "low".
+Below the 3 cards — sun match context (NEW — uses SunCalc):
+If plant is placed on a zone that has sun data:
+Show DM Sans 400 11px sage italic paragraph:
+"[emoji] [Match label] for [zone name] — [zone sun label] zone"
+Example: "✓ Great match for Backyard — Full sun zone"
+Or: "⚠ May need extra attention in Front border — Partial sun zone"
+Calculated via assessSunMatch(plant.sun_requirements, zone.sun_category)
+If plant not placed on a zone: show nothing here.
+B3. Schedule summary
+Cormorant Garamond 400 italic 13px sage, line-height 1.6. Margin-bottom: 8px.
+Claude-generated 2-sentence description of this plant in this climate.
+B4. Climate / survival warnings
+Only if survival_risks present or frost_sensitive true.
+Background #fdf2dc, left border 3px #c97d1a, 10px radius, 10px 12px padding.
+DM Sans 400 11px #7a4a10, line-height 1.55.
+B5. Natural milestones (replaces badges)
+Section label: "Your milestones" DM Sans 600 10px sage uppercase.
+Vertical list. Each row: flex, gap 10px, padding 8px 0, border-bottom 1px #e0d8cc.
+Icon wrap: 32×32px, 8px radius, sage-light bg. Emoji inside.
+Title: DM Sans 500 12px forest. Date: DM Sans 400 10px sage.
+"New" badge: terracotta bg, white text, 9px DM Sans 600, fully rounded.
+Future milestones: 40% opacity.
+Milestone types: "Planted in [City]", "First flowers", "First harvest (coming [month])",
+"Survived its first Zone [X] winter" (auto November for outdoor perennials).
+Show 3 max. "See all →" link in sage for more.
+B6. Season cards (replaces tabs)
+Section label: "Care through the year" DM Sans 600 10px sage uppercase.
+4 cards stacked, gap 7px.
+Each card: white #faf6ef, 1px border #e0d8cc, 13px radius, 11px padding.
+Current season: left border 3px #c0572a.
+Header: "[emoji] [Season]" DM Sans 500 13px forest left.
+"Active" pill (current only): terracotta bg, white text, 9px DM Sans 600.
+Chip row: flex-wrap, gap 5px. Each chip: cream bg #f4ede0, 7px radius, 4px 8px padding.
+Emoji 11px + DM Sans 400 10px forest text.
+Spring chips example: 🌱 Plant after May 17 · 💧 Every 3 days · 🌿 10-10-10
+Summer chips: 💧 Every 2 days · 🌿 5-10-10 biweekly · ✂️ Pinch suckers · 🍅 Harvest
+Fall chips: 💧 Reduce watering · 🍅 Last harvest Oct
+Winter chips: 🗑️ Pull after frost · 🌱 Start seeds Mar
+Non-current seasons collapsed by default. Tap to expand/collapse.
+Current season always expanded.
+
+PART C — GARDEN MEMORY TAB
+Bottom nav label: "Memory". Icon: book/journal SVG or 📖 equivalent.
+This tab replaces any Discover, Grow, or XP tab.
+C1. Header
+"Your garden's story" Cormorant Garamond 500 24px forest. Margin-top: 18px.
+"A living record of everything you've grown." DM Sans 400 11px sage.
+C2. "On this day" memory card
+Forest gradient bg: linear-gradient(135deg, #0e2018, #1c3a28)
+18px radius. 16px padding. Margin-top: 14px.
+Eyebrow: "One year ago today" DM Sans 600 9px #5a7a62 uppercase letter-spaced.
+If no year-ago data: "Your garden so far" — show season progress instead.
+Headline: Cormorant Garamond 500 18px white, auto-generated from plant history.
+Before/after photo row: flex, gap 8px, margin-top 12px.
+Then panel (flex 1): 80px tall, 10px radius, rgba(255,255,255,0.07) bg.
+Earliest plant photo. "THEN" label: DM Sans 600 8px rgba(255,255,255,0.5) uppercase.
+Arrow: "→" rgba(255,255,255,0.3) 16px. Flex-shrink 0.
+Now panel (flex 1): 80px tall, rgba(255,255,255,0.13) bg.
+Most recent plant photo. "NOW" label same style.
+C3. Season progress
+Section label: "Your garden this season" DM Sans 600 10px sage uppercase.
+Card: white #faf6ef, 1px border #e0d8cc, 16px radius, 14px padding.
+Header: "Spring → Summer" Cormorant Garamond 500 16px forest left. "Zone 6a" DM Sans sage right.
+Per-plant row: flex, gap 10px, align-items centre.
+Thumb: 28px circle photo. Name: DM Sans 500 12px forest (flex 1).
+Stage: DM Sans 400 10px sage (flex 1) e.g. "Flowering now".
+Bar: 70px wide, 5px tall, #e0d8cc bg. Fill: #3d7a52 on-track, #c97d1a behind.
+Bar fill width = percentage through the growing season.
+C4. Coming up
+Section label: "Coming up in your garden" DM Sans 600 10px sage uppercase.
+Card: white #faf6ef, 1px border #e0d8cc, 16px radius, 14px padding.
+Each item: flex, gap 10px, padding 7px 0, border-bottom 1px #e0d8cc. Last: no border.
+Date col (36px, flex-shrink 0): day number Cormorant Garamond 500 18px forest,
+month DM Sans 500 9px sage uppercase.
+Divider: 1px wide, 32px tall, #e0d8cc.
+Body (flex 1): task DM Sans 500 12px forest, detail DM Sans 400 10px sage.
+Icon: emoji 14px flex-shrink 0.
+Show: safe planting date, first frost date, harvest windows, major pruning.
+C5. Daylight through the year chart (NEW — uses SunCalc)
+Card: white #faf6ef, 1px border #e0d8cc, 16px radius, 14px padding.
+Margin-top: 10px.
+Title: "Daylight in [City], [Province]" Cormorant Garamond 500 16px forest.
+Subtitle: DM Sans 400 10px sage "Hours of daylight each month"
+12-bar horizontal bar chart (flex row, gap 3px):
+Each bar column: flex 1, flex-direction column, align-items centre.
+Bar fill (flex 1): proportional height (max 90px, min 30px relative to max month).
+Colour by season: spring #7a9e7e, summer #e8a820, fall #c0572a, winter #4a9ab5
+Border-radius: 3px 3px 0 0.
+Current month: slightly wider (110%), darker border.
+If bar tall enough (>40px): show hours inside in DM Sans 600 9px white.
+Month label: DM Sans 400 8px sage, margin-top 3px.
+Below chart (flex row, justify-content space-between):
+"☀️ Longest: [month] [N]h [M]m" DM Sans 400 10px sage.
+"🌙 Shortest: [month] [N]h [M]m" DM Sans 400 10px sage.
+Implementation — calculate on Memory tab load, cache in localStorage:
+javascriptimport { getMonthlyDayLengths } from '../utils/sunCalc';
+
+const cacheKey = `sprout_daylight_${new Date().getFullYear()}_${lat.toFixed(1)}_${lon.toFixed(1)}`;
+const cached = localStorage.getItem(cacheKey);
+const monthlyData = cached ? JSON.parse(cached) : (() => {
+  const data = getMonthlyDayLengths(lat, lon);
+  localStorage.setItem(cacheKey, JSON.stringify(data));
+  return data;
+})();
+
+PART D — GARDEN MAP SUN FEATURES
+These integrate into the garden zone canvas built in the Garden Map prompt.
+Apply after the garden map rebuild is working.
+D1. Zone sun summary card
+Position: below zone name header, above the canvas. View mode only. Not in edit mode.
+Not shown when canvas_type is "none".
+Background: cream #f4ede0. Left border: 2px #3d7a52. Border-radius: 0 10px 10px 0.
+Padding: 10px 12px. Margin-bottom: 10px.
+Line 1 (flex row, justify-content space-between):
+"[emoji] [Direction]-facing · [Sun category label]" DM Sans 500 12px #1c3a28
+"?" button: 18px circle, 1px border sage, DM Sans 400 10px sage, cursor pointer.
+Line 2: "~[N]h sun in summer · ~[N]h in winter" DM Sans 400 11px sage.
+Line 3: "Great for: [plant1], [plant2], [plant3]" DM Sans 400 11px sage. Max 3 plants.
+Line 4 (if relevant): watering_note in DM Sans 400 10px sage italic.
+"?" tap opens bottom sheet:
+Title: "About this sun estimate" DM Sans 500 14px forest.
+Body: "This is based on your zone's facing direction ([direction]) and the
+sun's path over [city] (latitude [lat]°N) across the seasons. Actual sun
+hours may vary depending on trees, buildings, and other structures around
+your garden. Use this as a guide, not a precise measurement."
+DM Sans 400 13px sage, line-height 1.65.
+If facing_direction is null or "mixed":
+Show: "Tap to tell us which way this area faces →" DM Sans 400 11px sage italic.
+Tapping opens the facing direction picker (compass screen).
+Implementation:
+javascriptimport { getSeasonalSunData } from '../utils/sunCalc';
+
+// Memoize per zone — only recalculate when facing changes
+const sunData = useMemo(() => {
+  if (!zone.facing_direction || zone.facing_direction === 'mixed') return null;
+  const cacheKey = `sprout_sun_${zone.id}_${zone.facing_direction}`;
+  const cached = localStorage.getItem(cacheKey);
+  if (cached) return JSON.parse(cached);
+  const data = getSeasonalSunData(climateProfile.lat, climateProfile.lon, zone.facing_direction);
+  localStorage.setItem(cacheKey, JSON.stringify(data));
+  return data;
+}, [zone.id, zone.facing_direction, climateProfile.lat, climateProfile.lon]);
+D2. Live sun direction arrow on canvas
+Position: absolute, top 10px, right 10px of the canvas element. z-index 10.
+Only visible when sun is above the horizon. Hidden at night.
+Transition: opacity 0.5s ease.
+Sun icon container (36×36px):
+Background: linear-gradient(135deg, #f0b429, #c97d1a)
+Border-radius: 50%. Border: 2px white.
+Shadow: 0 2px 8px rgba(0,0,0,0.2).
+Contains sun SVG (circle + 8 rays in white).
+Opacity: varies with sun elevation — low horizon = 0.3, directly overhead = 1.0
+Direction arrow (below the icon):
+Small triangle (CSS border trick): 10px base, 8px tall.
+Colour: rgba(28,58,40,0.6).
+Transform-origin: centre bottom.
+CSS transform rotate([azimuth_deg]deg) applied inline.
+The triangle points toward where the sun is coming FROM.
+Direction label (below arrow):
+DM Sans 700 9px white on rgba(28,58,40,0.7) fully rounded pill.
+Shows short direction e.g. "SW", "S", "NW"
+Tapping the arrow shows a popover (not a full bottom sheet):
+White card #faf6ef, 1px border #e0d8cc, 12px radius, 12px 14px padding.
+Width: 200px. Positioned below-left of the arrow.
+Shadow: 0 4px 16px rgba(0,0,0,0.12).
+Popover content:
+"☀️ Sun is currently [Direction]" DM Sans 500 13px forest.
+"At [N]° above the horizon" DM Sans 400 11px sage.
+"[Intensity] intensity" DM Sans 400 11px sage.
+Blank line.
+"Rises [sunrise] · Sets [sunset]" DM Sans 400 11px sage.
+"Today: [day_length_formatted] of daylight" DM Sans 400 11px sage.
+Close on tap anywhere outside popover.
+Sun arrow SVG:
+jsxfunction SunSVG() {
+  return (
+    <svg width="18" height="18" viewBox="0 0 18 18" fill="none">
+      <circle cx="9" cy="9" r="3.5" fill="white" opacity="0.95"/>
+      {[0,45,90,135,180,225,270,315].map(angle => (
+        <line key={angle}
+          x1={9 + 5 * Math.sin(angle * Math.PI / 180)}
+          y1={9 - 5 * Math.cos(angle * Math.PI / 180)}
+          x2={9 + 8 * Math.sin(angle * Math.PI / 180)}
+          y2={9 - 8 * Math.cos(angle * Math.PI / 180)}
+          stroke="white" strokeWidth="1.5" strokeLinecap="round" opacity="0.85"
+        />
+      ))}
+    </svg>
+  );
+}
+Implementation:
+javascriptimport { getLiveSunArrow } from '../utils/sunCalc';
+
+const [sunArrow, setSunArrow] = useState(null);
+const [showPopover, setShowPopover] = useState(false);
+
+useEffect(() => {
+  const update = () => setSunArrow(getLiveSunArrow(climateProfile.lat, climateProfile.lon));
+  update();
+  const interval = setInterval(update, 10 * 60 * 1000); // every 10 minutes
+  return () => clearInterval(interval); // IMPORTANT: prevent memory leak
+}, [climateProfile.lat, climateProfile.lon]);
+
+// Render:
+{sunArrow?.visible && (
+  <div className="sun-arrow-wrap" style={{ opacity: sunArrow.opacity }}
+       onClick={() => setShowPopover(!showPopover)}>
+    <div className="sun-icon-circle"><SunSVG /></div>
+    <div className="sun-dir-arrow"
+         style={{ transform: `rotate(${sunArrow.rotation_deg}deg)` }} />
+    <div className="sun-dir-label">{sunArrow.direction_short}</div>
+    {showPopover && (
+      <div className="sun-popover">
+        <div className="sp-title">☀️ Sun is currently {sunArrow.direction}</div>
+        <div className="sp-detail">At {sunArrow.elevation_deg}° above the horizon</div>
+        <div className="sp-detail">{sunArrow.intensity.charAt(0).toUpperCase() + sunArrow.intensity.slice(1)} intensity</div>
+        <div className="sp-detail" style={{marginTop:6}}>
+          Rises {sunArrow.sunrise} · Sets {sunArrow.sunset}
+        </div>
+        <div className="sp-detail">Today: {sunArrow.day_length_formatted} of daylight</div>
+      </div>
+    )}
+  </div>
+)}
+
+PART E — SETTINGS UPDATES
+Remove from settings:
+
+Any streak counter from stats row
+Developer Testing / Premium status section
+Placeholder email (user_3D2z... etc.) — show real email or blank
+
+Stats row — three items:
+"[N] plants" · "[N] days growing" · "[N] growing days"
+Days growing = days since first plant added. Growing days = from climate profile.
+Font: Cormorant Garamond 500 26px forest for numbers. DM Sans 400 9px sage for labels.
+Location card:
+"YOUR LOCATION" label DM Sans 600 10px sage uppercase.
+City, Province, Country in DM Sans 400 14px forest.
+"Edit →" right-aligned DM Sans 500 12px terracotta, tappable.
+Internal divider.
+Zone badge + growing days.
+Frost data: last frost avg, safe planting date, first fall frost.
+Climate description paragraph: italic sage.
+Attribution: "Frost dates from ERA5 climate data (1991–2020)" DM Sans 400 9px #b0a898.
+Notifications and Account sections: unchanged.
+Sign out: standalone row below account card, terracotta text, no bg.
+
+PART F — GLOBAL DESIGN SYSTEM ENFORCEMENT
+Typography — apply everywhere, no exceptions
+All headings, greetings, section titles, plant names on profiles: Cormorant Garamond
+All body text, labels, nav, buttons, metadata, tags: DM Sans
+Zero system fonts, zero Inter, zero Roboto anywhere in the codebase.
+Colours — exact values, zero deviation
+--cream: #f4ede0        all screen backgrounds
+--forest: #1c3a28       primary text, headings
+--forest-2: #2a5438     gradients, dark accents
+--forest-3: #3d7a52     progress fills, accents
+--sage: #7a9e7e         muted text, metadata, labels
+--sage-light: #e4ede5   chip backgrounds, icon backgrounds
+--terracotta: #c0572a   all CTAs, active states, current indicators
+--parchment: #faf6ef    all card backgrounds
+--border: #e0d8cc       all card borders and dividers
+--amber: #c97d1a        fertilizer tasks, warnings
+--amber-light: #fdf2dc  warning card backgrounds
+--water: #4a9ab5        watering icon fill only
+--water-light: #ddf0f7  watering icon backgrounds
+Remove from codebase entirely:
+
+Every blue colour value not listed above
+Every XP, streak, level, badge, points variable or component
+"Green Thumb", "Seed Sower", "Seasoned Grower" — any reference
+Leaderboard, friends comparison, social competitive elements
+The Discover tab — replaced entirely by Memory
+
+Attribute chips — global CSS fix
+ALL attribute chips (Full Sun, Low Water, Shrub, Perennial, etc.) everywhere:
+background: #e4ede5, color: #7a9e7e, border-radius: 100px, padding: 3px 10px.
+No blue, no other colours. Search the codebase for blue chip instances and fix all.
+
+VERIFICATION CHECKLIST
+Home screen
+
+ Sprout wordmark in status bar on every screen
+ No streak, XP, badge, level, or points anywhere on home
+ AI weekly summary in italic Cormorant below greeting
+ Climate pill shows Zone · City · Growing days
+ Sun strip shows sunrise, daylight, sunset, countdown
+ Sun strip countdown updates every minute
+ Seasonal intelligence card (forest gradient) as hero
+ Garden snapshot: 3 plants, coloured health dots
+ Task cards: max 3, max 2 lines detail, completion animation
+ Week shape strip: bars not circles
+
+Plant profile
+
+ Photo timeline scrolls with real photos + add slot
+ Quick stats: 3 icon cards, NO blue chips anywhere
+ Sun match context below stats if plant placed on zone
+ Schedule summary in italic Cormorant
+ Natural milestones (not badges)
+ Season cards (not tabs), current season has terracotta border
+ All attribute chips are sage-light/sage — search for blue and fix all
+
+Garden Memory tab
+
+ Nav shows "Memory" not Discover or Grow
+ "On this day" memory card with before/after photos
+ Season progress bars per plant
+ Coming up section with dates and tasks
+ Daylight chart shows 12 monthly bars with correct heights
+ Chart title includes city name
+ Longest/shortest day shown below chart
+
+Sun features
+
+ Sun strip on home refreshes at midnight correctly
+ Zone sun summary appears below zone name, above canvas
+ South-facing zone shows "Full sun" with ~9h in summer
+ North-facing zone shows limited sun hours
+ "?" button opens honest explanation sheet
+ "Mixed" zones show the update-direction prompt
+ Sun arrow visible on canvas when sun is above horizon
+ Sun arrow hidden at night
+ Sun arrow direction label correct (e.g. "SW" at 2pm)
+ Sun arrow opacity lower when sun is near horizon
+ Tapping arrow opens popover with sun details
+ Sun arrow interval cleared on component unmount
+ All SunCalc data is cached in localStorage (no redundant recalculation)
+ No SunCalc call makes a network request (pure client-side)
+
+Settings
+
+ Stats: plants / days growing / growing days (no streak)
+ No Developer Testing section
+ No placeholder email
+ Location shows city + province + climate summary + frost dates
+ Sign out is standalone row below account card

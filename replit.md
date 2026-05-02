@@ -17,6 +17,7 @@ pnpm workspace monorepo using TypeScript. Sprout is a full-stack AI-powered plan
 - **Auth**: Clerk (`@clerk/react` v5, managed by Replit)
 - **AI**: Anthropic Claude (via Replit AI Integration)
 - **Frontend**: React + Vite + Tailwind v4 (artifacts/sprout)
+- **Sun intelligence**: suncalc (+ @types/suncalc) — `artifacts/sprout/src/lib/sunCalc.ts`
 
 ## Artifacts
 
@@ -44,35 +45,73 @@ pnpm workspace monorepo using TypeScript. Sprout is a full-stack AI-powered plan
 - `VITE_CLERK_PROXY_URL` is empty in dev, auto-set in prod by Replit
 - Clerk env vars: `CLERK_SECRET_KEY`, `CLERK_PUBLISHABLE_KEY`, `VITE_CLERK_PUBLISHABLE_KEY`
 
-## Color System
+## Design System (updated)
+
+### Colors
 
 | Token | Hex | Usage |
 |-------|-----|-------|
-| `cream` | `#f5f0e8` | App background |
+| `cream` | `#f4ede0` | App background |
+| `parchment` | `#faf6ef` | Card background |
 | `forest` | `#1a3a2a` | Primary text, dark UI |
-| `sage` | `#8aab8c` | Muted text, secondary |
-| `sage-light` | `#d4e6d5` | Light accents |
-| `terracotta` | `#c4622d` | CTAs, primary actions |
-| `blush` | `#e8c5b0` | Warm accents |
+| `sage` | `#7a9e7e` | Muted text, secondary |
+| `sage-light` | `#e4ede5` | Light accents, info pills |
+| `terracotta` | `#c0572a` | CTAs, primary actions |
 | `border-color` | `#e8e4de` | Dividers |
 
-## Fonts
+### Fonts
 
-- **Playfair Display** (serif) — headings
-- **DM Sans** (sans) — body, labels
+- **Cormorant Garamond** (serif, `font-serif`) — headings, large numbers
+- **DM Sans** (sans, `font-sans`) — body, labels, UI text
 
 ## App Screens
 
 - `/sign-in`, `/sign-up` — Clerk auth with branded appearance
 - `/onboarding` — 3-step: welcome, location/climate, preferences
-- `/home` — Task dashboard with streak, weekly activity strip
-- `/garden` — Plant grid with 3 tabs: Plants (grid + filters), Map (links to /garden/map), Shop (links to /shopping)
-- `/garden/map` — Garden map with zones + drag-to-place plant dots
-- `/shopping` — AI-generated shopping list sorted by urgency (buy now / soon / plan ahead)
+- `/home` — Rebuilt: day label, AI weekly summary, climate pill, sun strip (4 items), seasonal card, garden snapshot (3 plants + urgency dots), today's tasks (max 3), week bar strip
+- `/garden` — Plant grid with tabs: Plants (grid + filters), Map (links to /garden/map), Shop
+- `/garden/map` — Garden map with zones + drag-to-place plant dots + zone sun summary card + live sun arrow overlay on sketch canvas
+- `/shopping` — AI-generated shopping list sorted by urgency
 - `/add-plant` — 3-step: name, photo/tag (20+ fields extracted), details
-- `/plant/:plantId` — Plant profile with schedule, source confidence badge, tabs
-- `/discover` — Browse and search plants
-- `/settings` — User profile and preferences
+- `/plant/:plantId` — Plant profile: hero photo, info pills (sage-light/sage), season watering cards (2×2 grid), sun match context, collapsible seasonal tasks/feeding/pruning
+- `/discover` (Memory tab) — "Your garden's story": On This Day, Growing Season progress bar, Coming Up tasks, Daylight Chart
+- `/settings` — User profile, stats (plants / days growing / growing days), no streak, no Dev Testing section
+
+## Sun Intelligence (`artifacts/sprout/src/lib/sunCalc.ts`)
+
+Functions:
+- `getDailyData(lat, lon)` → sunrise, sunset, day length
+- `getCurrentSunPosition(lat, lon)` → azimuth, elevation, direction, intensity
+- `getSeasonalSunData(lat, lon, facing)` → per-season sun hours and category (full_sun/partial_sun/full_shade)
+- `getLiveSunArrow(lat, lon)` → live sun arrow data (rotation_deg, direction_short, intensity) — used in garden map canvas overlay
+- `getMonthlyDayLengths(lat, lon)` → 12-month daylight hours array — used in Memory tab chart
+- `assessSunMatch(plantSunNeeds, zoneSunCategory)` → match assessment (good/warning icon + label)
+
+## AI Routes
+
+- `GET /api/ai/home-summary` — weekly-cached AI-generated home summary per user
+- `POST /api/ai/climate` — generate climate profile
+- `POST /api/ai/extract-tag` — extract plant info from photo
+
+## API Routes
+
+All prefixed `/api/`:
+- `/users/me` — GET, PATCH user profile
+- `/plants` — GET list, POST create (5-plant free limit, 20+ fields)
+- `/plants/:id` — GET, PATCH, DELETE
+- `/plants/:id/schedule` — POST generate validated AI schedule (three-tier + QA)
+- `/tasks` — GET list (with `date` query param filter)
+- `/tasks/:id/complete`, `/tasks/:id/snooze` — POST
+- `/ai/climate` — POST generate climate profile
+- `/ai/extract-tag` — POST extract plant info from photo
+- `/ai/home-summary` — GET weekly AI home summary
+- `/upload/image` — POST upload plant photo
+- `/dashboard/summary` — GET stats and weekly activity
+- `/shopping` — GET consolidated shopping list; PATCH /shopping/check to check items
+- `/zones` — GET list, POST create garden zones
+- `/zones/:id` — PATCH update, DELETE
+- `/zones/:id/plants` — POST place plant at x/y position
+- `/zones/:id/plants/:plantId` — PATCH move, DELETE remove
 
 ## AI Schedule Pipeline (Three-Tier)
 
@@ -83,27 +122,6 @@ pnpm workspace monorepo using TypeScript. Sprout is a full-stack AI-powered plan
 4. **Tier 4 — Climate profile**: NRC zone, ERA5 frost dates, growing season length
 5. **QA engine**: schema validation → horticultural guardrails → cross-source consistency → retry (max 2)
 6. **QA logged** to `schedule_qa_log` table
-
-## API Routes
-
-All prefixed `/api/`:
-- `/users/me` — GET, PATCH user profile
-- `/plants` — GET list, POST create (5-plant free limit, 20+ fields)
-- `/plants/:id` — GET, PATCH, DELETE
-- `/plants/:id/schedule` — POST generate validated AI schedule (three-tier + QA)
-- `/tasks` — GET list (with filters)
-- `/tasks/:id/complete`, `/tasks/:id/snooze` — POST
-- `/ai/climate` — POST generate climate profile
-- `/ai/extract-tag` — POST extract plant info from photo (20+ fields)
-- `/upload/image` — POST upload plant photo
-- `/waitlist` — POST join waitlist
-- `/dashboard/summary` — GET stats and weekly activity
-- `/streak` — GET current streak
-- `/shopping` — GET consolidated shopping list; PATCH /shopping/check to check items
-- `/zones` — GET list, POST create garden zones
-- `/zones/:id` — PATCH update, DELETE
-- `/zones/:id/plants` — POST place plant at x/y position
-- `/zones/:id/plants/:plantId` — PATCH move, DELETE remove
 
 ## Orval Codegen Convention
 

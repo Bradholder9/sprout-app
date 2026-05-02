@@ -9,7 +9,9 @@ import {
   useUpdatePlantPosition,
   useRemovePlantFromZone,
   useListPlants,
+  useGetMe,
   getGetGardenZonesQueryKey,
+  getGetMeQueryKey,
 } from "@workspace/api-client-react";
 import type { Plant, GardenZone } from "@workspace/api-client-react";
 import { useQueryClient } from "@tanstack/react-query";
@@ -17,6 +19,8 @@ import { Plus, MoreHorizontal, Pencil, Check, X, ChevronLeft, Camera } from "luc
 import { compressImage } from "@/lib/imageUtils";
 import { useUploadPlantPhoto } from "@workspace/api-client-react";
 import BottomNav from "@/components/BottomNav";
+import { getLiveSunArrow, getSeasonalSunData, getDailyData } from "@/lib/sunCalc";
+import type { LiveSunArrow } from "@/lib/sunCalc";
 
 // ── Types ────────────────────────────────────────────────────────────────────
 
@@ -368,7 +372,7 @@ function ShapeIcon({ type }: { type: BedShape["type"] }) {
 // ── Sketch Canvas ──────────────────────────────────────────────────────────────
 
 function SketchCanvas({
-  zone, allPlants, onSaveSketch, onPlacePlant, onMovePlant, onRemovePlant,
+  zone, allPlants, onSaveSketch, onPlacePlant, onMovePlant, onRemovePlant, lat, lon,
 }: {
   zone: GardenZone & { positions: ZonePosition[] };
   allPlants: Plant[];
@@ -376,6 +380,8 @@ function SketchCanvas({
   onPlacePlant: (plantId: number, x: number, y: number) => void;
   onMovePlant: (plantId: number, x: number, y: number) => void;
   onRemovePlant: (plantId: number) => void;
+  lat?: number;
+  lon?: number;
 }) {
   const [shapes, setShapes]             = useState<BedShape[]>(() => parseSketch(zone.sketchData));
   const [selectedId, setSelectedId]     = useState<string | null>(null);
@@ -688,6 +694,9 @@ function SketchCanvas({
             </div>
           );
         })}
+
+        {/* Live sun arrow */}
+        {lat !== undefined && lon !== undefined && <LiveSunArrowOverlay lat={lat} lon={lon} />}
       </div>
 
       {/* Bed shape toolbar (always visible for sketch canvas) */}
@@ -1108,6 +1117,80 @@ function AssignedList({ zone, allPlants }: { zone: GardenZone & { positions: Zon
   );
 }
 
+// ── Zone Sun Summary Card ─────────────────────────────────────────────────────
+
+function ZoneSunCard({ facing, lat, lon }: { facing?: string | null; lat: number; lon: number }) {
+  const facingKey = (facing ?? "mixed").toLowerCase();
+  const sunData = (() => {
+    try { return getSeasonalSunData(lat, lon, facingKey); } catch { return null; }
+  })();
+  const daily = (() => {
+    try { return getDailyData(lat, lon); } catch { return null; }
+  })();
+  if (!sunData || !daily) return null;
+
+  const month = new Date().getMonth();
+  const currentSeason =
+    month >= 2 && month <= 4 ? "spring" :
+    month >= 5 && month <= 7 ? "summer" :
+    month >= 8 && month <= 10 ? "fall" : "winter";
+  const current = sunData.seasonal[currentSeason];
+  const hours = current?.estimated_sun_hours ?? 0;
+  const category = (current?.sun_category ?? "partial_sun").replace(/_/g, " ");
+  const dirEmoji: Record<string, string> = { south: "↑", north: "↓", east: "→", west: "←", mixed: "↕" };
+  const dirLabel: Record<string, string> = { south: "South-facing", north: "North-facing", east: "East-facing", west: "West-facing", mixed: "Mixed light" };
+  const catColor: Record<string, string> = { "full sun": "#d4a853", "partial sun": "#8aab8c", "full shade": "#6b8faf" };
+
+  return (
+    <div className="mx-3 mb-3 px-4 py-3 rounded-2xl border border-border-color bg-parchment flex items-center gap-4">
+      <div className="flex flex-col items-center shrink-0">
+        <span className="text-[22px]" style={{ color: catColor[category] ?? "#8aab8c" }}>{dirEmoji[facingKey] ?? "↕"}</span>
+        <p className="font-sans text-[9px] text-sage mt-0.5">{dirLabel[facingKey] ?? "Mixed"}</p>
+      </div>
+      <div className="w-px h-8 bg-border-color shrink-0" />
+      <div className="flex-1 min-w-0">
+        <p className="font-sans font-medium text-[12px] text-forest capitalize">{category}</p>
+        <p className="font-sans text-[11px] text-sage">~{hours}h sun · {currentSeason}</p>
+      </div>
+      <div className="shrink-0 text-right">
+        <p className="font-sans text-[10px] text-sage">{daily.sunrise} – {daily.sunset}</p>
+        <p className="font-sans text-[10px] text-sage">{daily.day_length_hours}h daylight</p>
+      </div>
+    </div>
+  );
+}
+
+// ── Live Sun Arrow Overlay ────────────────────────────────────────────────────
+
+function LiveSunArrowOverlay({ lat, lon }: { lat: number; lon: number }) {
+  const [arrow, setArrow] = useState<LiveSunArrow>(() => {
+    try { return getLiveSunArrow(lat, lon); } catch { return { visible: false, message: "No data" }; }
+  });
+
+  useEffect(() => {
+    const refresh = () => {
+      try { setArrow(getLiveSunArrow(lat, lon)); } catch { /* ignore */ }
+    };
+    const id = setInterval(refresh, 10 * 60 * 1000);
+    return () => clearInterval(id);
+  }, [lat, lon]);
+
+  if (!arrow.visible) return null;
+
+  const { direction_short, rotation_deg, opacity, intensity } = arrow;
+  const bg = intensity === "high" ? "rgba(212,168,83,0.92)" : intensity === "medium" ? "rgba(212,168,83,0.75)" : "rgba(212,168,83,0.55)";
+
+  return (
+    <div
+      className="absolute top-2 right-2 flex flex-col items-center gap-1 px-2 py-1.5 rounded-xl z-20 pointer-events-none select-none"
+      style={{ background: bg, opacity }}
+    >
+      <div style={{ transform: `rotate(${rotation_deg}deg)`, fontSize: 18, lineHeight: 1 }}>☀</div>
+      <span className="font-sans font-medium text-[9px] text-white">{direction_short}</span>
+    </div>
+  );
+}
+
 // ── Main GardenMapInline Component ────────────────────────────────────────────
 
 export default function GardenMapInline() {
@@ -1120,6 +1203,11 @@ export default function GardenMapInline() {
     query: { queryKey: getGetGardenZonesQueryKey() },
   });
   const { data: allPlants = [] } = useListPlants({});
+  const { data: me } = useGetMe({ query: { queryKey: getGetMeQueryKey() } });
+  const cp = me?.climateProfile as { lat?: number; lon?: number } | null;
+  const lat = cp?.lat;
+  const lon = cp?.lon;
+  const hasSun = lat !== undefined && lon !== undefined;
 
   const { mutate: createZone }   = useCreateGardenZone({ mutation: { onSuccess: (z) => { qc.invalidateQueries({ queryKey: getGetGardenZonesQueryKey() }); setActiveId((z as GardenZone & { id: number }).id); } } });
   const { mutate: updateZone }   = useUpdateGardenZone({ mutation: { onSuccess: () => qc.invalidateQueries({ queryKey: getGetGardenZonesQueryKey() }) } });
@@ -1186,6 +1274,15 @@ export default function GardenMapInline() {
         </div>
       )}
 
+      {/* Zone sun summary card */}
+      {activeZone && hasSun && (
+        <ZoneSunCard
+          facing={(activeZone as GardenZone & { facingDirection?: string }).facingDirection}
+          lat={lat!}
+          lon={lon!}
+        />
+      )}
+
       {/* Active zone canvas */}
       {activeZone && (() => {
         const ct = activeZone.canvasType ?? "sketch";
@@ -1210,6 +1307,8 @@ export default function GardenMapInline() {
             onPlacePlant={handlePlace}
             onMovePlant={handleMove}
             onRemovePlant={handleRemove}
+            lat={hasSun ? lat : undefined}
+            lon={hasSun ? lon : undefined}
           />
         );
       })()}

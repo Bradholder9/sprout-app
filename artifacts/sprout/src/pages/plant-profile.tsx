@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useState, type ReactNode } from "react";
 import { useParams, useLocation } from "wouter";
 import {
   useGetPlant,
@@ -12,12 +12,10 @@ import { useQueryClient } from "@tanstack/react-query";
 import { useToast } from "@/hooks/use-toast";
 import {
   ChevronLeft, Edit2, Leaf, Lock, Loader2, Sparkles,
-  ShieldCheck, AlertTriangle, Info,
+  ShieldCheck, AlertTriangle, Info, ChevronDown, ChevronUp,
 } from "lucide-react";
 import BottomNav from "@/components/BottomNav";
-
-const CARE_TABS = ["Watering", "Feeding", "Pruning", "Seasonal"] as const;
-type Tab = typeof CARE_TABS[number];
+import { assessSunMatch, getSeasonalSunData } from "@/lib/sunCalc";
 
 /* ---------- types ---------- */
 
@@ -339,10 +337,31 @@ export default function PlantProfile() {
     );
   }
 
+  const cp = me?.climateProfile as { lat?: number; lon?: number } | null;
+  const lat = cp?.lat;
+  const lon = cp?.lon;
+
   const watering = schedule?.watering;
   const fertilizer = schedule?.fertilizer;
   const pruning = schedule?.pruning;
   const seasonalTasks = schedule?.seasonal_tasks;
+
+  // Sun match: compute using user location + "mixed" facing as fallback
+  const sunMatch = (() => {
+    if (!plant.sunRequirements || lat === undefined || lon === undefined) return null;
+    try {
+      const sunData = getSeasonalSunData(lat, lon, "mixed");
+      const month = new Date().getMonth();
+      const seasonKey =
+        month >= 2 && month <= 4 ? "spring" :
+        month >= 5 && month <= 7 ? "summer" :
+        month >= 8 && month <= 10 ? "fall" : "winter";
+      const currentCat = sunData.seasonal[seasonKey]?.sun_category ?? null;
+      return assessSunMatch(plant.sunRequirements, currentCat);
+    } catch {
+      return null;
+    }
+  })();
 
   // Support both new field names and legacy aliases
   const wateringRows = watering ? [
@@ -405,17 +424,17 @@ export default function PlantProfile() {
       {/* Info pills */}
       <div className="px-5 flex flex-wrap gap-2 mb-4">
         {plant.sunRequirements && (
-          <span className="px-3 py-1 rounded-full font-sans font-medium text-[11px] capitalize" style={{ background: "#e8f0e8", color: "#8aab8c" }}>
+          <span className="px-3 py-1 rounded-full font-sans font-medium text-[11px] capitalize" style={{ background: "#e4ede5", color: "#7a9e7e" }}>
             ☀ {plant.sunRequirements.replace(/_/g, " ")}
           </span>
         )}
         {plant.waterNeeds && (
-          <span className="px-3 py-1 rounded-full font-sans text-[11px] capitalize" style={{ background: "#e8f0e8", color: "#8aab8c" }}>
+          <span className="px-3 py-1 rounded-full font-sans text-[11px] capitalize" style={{ background: "#e4ede5", color: "#7a9e7e" }}>
             💧 {plant.waterNeeds} water
           </span>
         )}
         {plant.plantType && (
-          <span className="px-3 py-1 rounded-full font-sans text-[11px] capitalize" style={{ background: "#e8f0e8", color: "#8aab8c" }}>
+          <span className="px-3 py-1 rounded-full font-sans text-[11px] capitalize" style={{ background: "#e4ede5", color: "#7a9e7e" }}>
             {plant.plantType}
           </span>
         )}
@@ -469,103 +488,103 @@ export default function PlantProfile() {
         </div>
       )}
 
-      {/* Tabs */}
-      <div className="px-5">
-        <TabView
-          isPremium={isPremium}
-          hasSchedule={hasSchedule}
-          generating={generating}
-          onGenerate={handleManualGenerate}
-          wateringRows={wateringRows}
-          wateringData={watering}
-          fertilizer={fertilizer}
-          pruning={pruning}
-          seasonalTasks={seasonalTasks}
-          climateWarnings={schedule?.climate_warnings}
-        />
-      </div>
-
-      <BottomNav />
-    </div>
-  );
-}
-
-/* ---------- tab view ---------- */
-
-function TabView({
-  isPremium, hasSchedule, generating, onGenerate,
-  wateringRows, wateringData, fertilizer, pruning, seasonalTasks, climateWarnings,
-}: {
-  isPremium: boolean;
-  hasSchedule: boolean;
-  generating: boolean;
-  onGenerate: () => void;
-  wateringRows: { label: string; days: number | undefined | null }[];
-  wateringData?: WateringData;
-  fertilizer?: FertilizerData;
-  pruning?: PruningData[];
-  seasonalTasks?: SeasonalTaskData[];
-  climateWarnings?: string[];
-}) {
-  const [activeTab, setActiveTab] = useState<Tab>("Watering");
-
-  return (
-    <>
-      <div className="flex overflow-x-auto border-b border-border-color mb-4 scrollbar-hide">
-        {CARE_TABS.map((tab) => (
-          <button
-            key={tab}
-            onClick={() => setActiveTab(tab)}
-            className={`shrink-0 px-4 pb-2 font-sans text-[13px] transition-colors ${
-              activeTab === tab
-                ? "text-forest border-b-2 border-terracotta font-medium"
-                : "text-sage font-normal"
-            }`}
-            data-testid={`tab-${tab.toLowerCase()}`}
-          >
-            {tab}
-          </button>
-        ))}
-      </div>
-
-      {/* Watering */}
-      {activeTab === "Watering" && (
-        <div>
-          {generating && !hasSchedule ? <GeneratingState /> :
-          wateringRows.length > 0 ? (
-            <>
-              <div className="grid grid-cols-2 gap-3">
-                {wateringRows.map(({ label, days }) => (
+      {/* Watering season cards */}
+      <div className="px-5 mb-5">
+        <p className="font-sans font-medium text-[11px] text-sage uppercase tracking-wider mb-3">Watering schedule</p>
+        {generating && !hasSchedule ? (
+          <GeneratingState />
+        ) : wateringRows.length > 0 ? (
+          <>
+            <div className="grid grid-cols-2 gap-3">
+              {wateringRows.map(({ label, days }) => {
+                const emoji = label === "Spring" ? "🌸" : label === "Summer" ? "☀️" : label === "Fall" ? "🍂" : "❄️";
+                return (
                   <div key={label} className="p-4 rounded-2xl bg-parchment border border-border-color">
-                    <p className="font-sans font-medium text-[12px] text-sage uppercase tracking-wide">{label}</p>
-                    <p className="font-serif font-medium text-[20px] text-forest mt-1">
-                      {days} <span className="text-[14px] text-sage font-sans font-normal">days</span>
-                    </p>
+                    <p className="font-sans text-[11px] text-sage mb-1">{emoji} {label}</p>
+                    {days != null ? (
+                      <p className="font-serif font-medium text-[22px] text-forest">
+                        {days}<span className="text-[13px] text-sage font-sans font-normal ml-1">days</span>
+                      </p>
+                    ) : (
+                      <p className="font-serif text-[16px] text-sage">Dormant</p>
+                    )}
                   </div>
-                ))}
-              </div>
-              {(wateringData?.technique || wateringData?.notes) && (
-                <p className="font-sans text-[12px] text-sage mt-3 leading-relaxed">
-                  {wateringData.technique ?? wateringData.notes}
-                </p>
-              )}
-              {wateringData?.seasonal_notes && (
-                <p className="font-sans text-[11px] text-sage mt-2 leading-relaxed italic">
-                  {wateringData.seasonal_notes}
-                </p>
-              )}
-              {wateringData?.data_source && <SourceTag source={wateringData.data_source} />}
-            </>
-          ) : <NoScheduleState onGenerate={onGenerate} generating={generating} />}
+                );
+              })}
+            </div>
+            {(watering?.technique || watering?.notes) && (
+              <p className="font-sans text-[12px] text-sage mt-3 leading-relaxed">
+                {watering.technique ?? watering.notes}
+              </p>
+            )}
+            {watering?.seasonal_notes && (
+              <p className="font-sans text-[11px] text-sage mt-2 leading-relaxed italic">
+                {watering.seasonal_notes}
+              </p>
+            )}
+            {watering?.data_source && <SourceTag source={watering.data_source} />}
+          </>
+        ) : (
+          <NoScheduleState onGenerate={handleManualGenerate} generating={generating} />
+        )}
+      </div>
+
+      {/* Sun match context */}
+      {sunMatch && (
+        <div
+          className="mx-5 mb-4 px-4 py-3 rounded-2xl flex items-start gap-2"
+          style={{
+            background: sunMatch.type === "good" ? "#e4ede5" : "#fdf0dc",
+            border: `1px solid ${sunMatch.type === "good" ? "#c5d9c6" : "#f0d090"}`,
+          }}
+        >
+          <span className="text-[14px] mt-0.5">{sunMatch.icon}</span>
+          <p className="font-sans text-[12px] leading-relaxed" style={{ color: sunMatch.type === "good" ? "#3d7a52" : "#8a5e1a" }}>
+            {sunMatch.label}
+          </p>
         </div>
       )}
 
+      {/* Seasonal tasks */}
+      {isPremium && seasonalTasks && seasonalTasks.length > 0 && (
+        <CollapsibleSection title="Seasonal tasks" defaultOpen>
+          <div className="px-5 flex flex-col gap-2 mb-2">
+            {seasonalTasks.map((item, i) => {
+              const dotColor =
+                item.priority === "critical" || item.priority === "high" ? "bg-terracotta" :
+                item.priority === "medium" ? "bg-[#d4a853]" : "bg-sage";
+              return (
+                <div key={i} className="flex items-start gap-3 p-3 rounded-xl bg-parchment border border-border-color">
+                  <div className={`w-2 h-2 rounded-full mt-1.5 shrink-0 ${dotColor}`} />
+                  <div className="flex-1 min-w-0">
+                    {item.month && (
+                      <p className="font-sans font-medium text-[11px] text-sage uppercase tracking-wide">
+                        {monthLabel(item.month)}{item.frost_related && <span className="ml-1">❄️</span>}
+                      </p>
+                    )}
+                    {item.task && <p className="font-sans text-sm text-forest mt-0.5">{item.task}</p>}
+                    {item.description && <p className="font-sans text-[11px] text-sage mt-0.5 leading-relaxed">{item.description}</p>}
+                    {item.data_source && <SourceTag source={item.data_source} />}
+                  </div>
+                </div>
+              );
+            })}
+            {schedule?.climate_warnings && schedule.climate_warnings.length > 0 && (
+              <div className="p-3 rounded-xl bg-[#fff7ed] border border-[#fed7aa]">
+                <p className="font-sans font-medium text-[11px] text-orange-700 mb-1">Climate notes</p>
+                {schedule.climate_warnings.map((w, i) => (
+                  <p key={i} className="font-sans text-[11px] text-orange-700 mt-0.5">• {w}</p>
+                ))}
+              </div>
+            )}
+          </div>
+        </CollapsibleSection>
+      )}
+
       {/* Feeding */}
-      {activeTab === "Feeding" && (
-        !isPremium ? <LockedTab /> :
-        generating && !hasSchedule ? <GeneratingState /> :
-        fertilizer?.schedule && fertilizer.schedule.length > 0 ? (
-          <div className="flex flex-col gap-3">
+      {isPremium && fertilizer?.schedule && fertilizer.schedule.length > 0 && (
+        <CollapsibleSection title="Feeding">
+          <div className="px-5 flex flex-col gap-3 mb-2">
             {fertilizer.schedule.map((phase, i) => (
               <div key={i} className="p-4 rounded-2xl bg-parchment border-l-[3px] border-[#d4a853] border-t border-r border-b border-border-color">
                 {phase.phase && <p className="font-sans font-medium text-sm text-forest">{phase.phase}</p>}
@@ -580,23 +599,15 @@ function TabView({
                     NPK {phase.npk}
                   </span>
                 )}
-                {phase.product_type && (
-                  <p className="font-sans text-[12px] text-forest mt-1 font-medium">{phase.product_type}</p>
-                )}
-                {phase.frequency && (
-                  <p className="font-sans text-[12px] text-sage mt-0.5">{phase.frequency}</p>
-                )}
-                {phase.rationale && (
-                  <p className="font-sans text-[11px] text-sage mt-1 italic">{phase.rationale}</p>
-                )}
-                {phase.application_method && (
-                  <p className="font-sans text-[11px] text-sage mt-1">{phase.application_method}</p>
-                )}
+                {phase.product_type && <p className="font-sans text-[12px] text-forest mt-1 font-medium">{phase.product_type}</p>}
+                {phase.frequency && <p className="font-sans text-[12px] text-sage mt-0.5">{phase.frequency}</p>}
+                {phase.rationale && <p className="font-sans text-[11px] text-sage mt-1 italic">{phase.rationale}</p>}
+                {phase.application_method && <p className="font-sans text-[11px] text-sage mt-1">{phase.application_method}</p>}
                 {phase.data_source && <SourceTag source={phase.data_source} />}
               </div>
             ))}
             {fertilizer.organic_alternatives && fertilizer.organic_alternatives.length > 0 && (
-              <div className="p-3 rounded-xl bg-[#d4e6d5] mt-1">
+              <div className="p-3 rounded-xl bg-[#d4e6d5]">
                 <p className="font-sans text-[11px] text-forest font-medium mb-1.5">Organic alternatives</p>
                 <div className="flex flex-wrap gap-1.5">
                   {fertilizer.organic_alternatives.map((alt, i) => (
@@ -605,39 +616,25 @@ function TabView({
                 </div>
               </div>
             )}
-            {fertilizer.climate_note && (
-              <p className="font-sans text-[11px] text-sage mt-1 leading-relaxed">{fertilizer.climate_note}</p>
-            )}
-            {(fertilizer.signs_overfeeding ?? fertilizer.signs_of_overfeeding) && (
-              <div className="p-3 rounded-xl bg-[#fce8e8]">
-                <p className="font-sans font-medium text-[11px] text-terracotta mb-0.5">Signs of overfeeding</p>
-                <p className="font-sans text-[11px] text-terracotta">{fertilizer.signs_overfeeding ?? fertilizer.signs_of_overfeeding}</p>
-              </div>
-            )}
+            {fertilizer.climate_note && <p className="font-sans text-[11px] text-sage mt-1 leading-relaxed">{fertilizer.climate_note}</p>}
           </div>
-        ) : <NoScheduleState onGenerate={onGenerate} generating={generating} />
+        </CollapsibleSection>
       )}
 
       {/* Pruning */}
-      {activeTab === "Pruning" && (
-        !isPremium ? <LockedTab /> :
-        generating && !hasSchedule ? <GeneratingState /> :
-        pruning && pruning.length > 0 ? (
-          <div className="flex flex-col gap-3">
+      {isPremium && pruning && pruning.length > 0 && (
+        <CollapsibleSection title="Pruning">
+          <div className="px-5 flex flex-col gap-3 mb-2">
             {pruning.map((item, i) => (
               <div key={i} className="p-4 rounded-2xl bg-parchment border border-border-color">
                 {item.task && <p className="font-sans font-medium text-sm text-forest">{item.task}</p>}
-                {(item.timing_months && item.timing_months.length > 0) && (
-                  <p className="font-sans text-[12px] text-sage mt-0.5">
-                    {item.timing_months.map(monthLabel).join(", ")}
-                  </p>
+                {item.timing_months && item.timing_months.length > 0 && (
+                  <p className="font-sans text-[12px] text-sage mt-0.5">{item.timing_months.map(monthLabel).join(", ")}</p>
                 )}
                 {!item.timing_months?.length && item.timing && (
                   <p className="font-sans text-[12px] text-sage mt-0.5">{item.timing}</p>
                 )}
-                {item.technique && (
-                  <p className="font-sans text-[11px] text-sage mt-1 leading-relaxed">{item.technique}</p>
-                )}
+                {item.technique && <p className="font-sans text-[11px] text-sage mt-1 leading-relaxed">{item.technique}</p>}
                 {(item.climate_consideration ?? item.notes) && (
                   <p className="font-sans text-[11px] text-sage mt-1 italic">{item.climate_consideration ?? item.notes}</p>
                 )}
@@ -645,47 +642,39 @@ function TabView({
               </div>
             ))}
           </div>
-        ) : <NoScheduleState onGenerate={onGenerate} generating={generating} />
+        </CollapsibleSection>
       )}
 
-      {/* Seasonal */}
-      {activeTab === "Seasonal" && (
-        !isPremium ? <LockedTab /> :
-        generating && !hasSchedule ? <GeneratingState /> :
-        seasonalTasks && seasonalTasks.length > 0 ? (
-          <div className="flex flex-col gap-2">
-            {seasonalTasks.map((item, i) => {
-              const dotColor =
-                item.priority === "critical" || item.priority === "high" ? "bg-terracotta" :
-                item.priority === "medium" ? "bg-[#d4a853]" : "bg-sage";
-              return (
-                <div key={i} className="flex items-start gap-3 p-3 rounded-xl bg-parchment border border-border-color">
-                  <div className={`w-2 h-2 rounded-full mt-1.5 shrink-0 ${dotColor}`} />
-                  <div className="flex-1 min-w-0">
-                    {item.month && (
-                      <p className="font-sans font-medium text-[11px] text-sage uppercase tracking-wide">
-                        {monthLabel(item.month)}
-                        {item.frost_related && <span className="ml-1">❄️</span>}
-                      </p>
-                    )}
-                    {item.task && <p className="font-sans text-sm text-forest mt-0.5">{item.task}</p>}
-                    {item.description && <p className="font-sans text-[11px] text-sage mt-0.5 leading-relaxed">{item.description}</p>}
-                    {item.data_source && <SourceTag source={item.data_source} />}
-                  </div>
-                </div>
-              );
-            })}
-            {climateWarnings && climateWarnings.length > 0 && (
-              <div className="mt-2 p-3 rounded-xl bg-[#fff7ed] border border-[#fed7aa]">
-                <p className="font-sans font-medium text-[11px] text-orange-700 mb-1">Climate notes</p>
-                {climateWarnings.map((w, i) => (
-                  <p key={i} className="font-sans text-[11px] text-orange-700 mt-0.5">• {w}</p>
-                ))}
-              </div>
-            )}
-          </div>
-        ) : <NoScheduleState onGenerate={onGenerate} generating={generating} />
+      {/* Premium upsell */}
+      {!isPremium && hasSchedule && (
+        <div className="mx-5 mb-5"><LockedTab /></div>
       )}
-    </>
+
+      <BottomNav />
+    </div>
+  );
+}
+
+/* ---------- CollapsibleSection ---------- */
+
+function CollapsibleSection({
+  title, children, defaultOpen = false,
+}: {
+  title: string;
+  children: ReactNode;
+  defaultOpen?: boolean;
+}) {
+  const [open, setOpen] = useState(defaultOpen);
+  return (
+    <div className="mb-2">
+      <button
+        className="flex items-center justify-between w-full px-5 py-3"
+        onClick={() => setOpen(v => !v)}
+      >
+        <p className="font-sans font-medium text-[11px] text-sage uppercase tracking-wider">{title}</p>
+        {open ? <ChevronUp size={14} className="text-sage" /> : <ChevronDown size={14} className="text-sage" />}
+      </button>
+      {open && children}
+    </div>
   );
 }
