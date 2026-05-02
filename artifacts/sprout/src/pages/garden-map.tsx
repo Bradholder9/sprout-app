@@ -111,8 +111,8 @@ function ZoneWizard({ onComplete, onCancel }: {
   return (
     <div className="fixed inset-0 z-50 flex flex-col justify-end bg-black/40" onClick={onCancel}>
       <div
-        className="bg-[#faf6ef] rounded-t-3xl px-5 pt-5 pb-10 max-w-[480px] w-full mx-auto overflow-y-auto"
-        style={{ maxHeight: "88vh" }}
+        className="bg-[#faf6ef] rounded-t-3xl px-5 pt-5 max-w-[480px] w-full mx-auto overflow-y-auto"
+        style={{ maxHeight: "88vh", paddingBottom: "calc(env(safe-area-inset-bottom, 0px) + 88px)" }}
         onClick={e => e.stopPropagation()}
       >
         {/* Handle */}
@@ -253,7 +253,7 @@ function ZoneMenuSheet({ zone, onClose, onRename, onChangeType, onChangeFacing, 
 
   return (
     <div className="fixed inset-0 z-50 flex flex-col justify-end bg-black/40" onClick={onClose}>
-      <div className="bg-[#faf6ef] rounded-t-3xl px-5 pt-5 pb-10 max-w-[480px] w-full mx-auto overflow-y-auto" style={{ maxHeight: "75vh" }} onClick={e => e.stopPropagation()}>
+      <div className="bg-[#faf6ef] rounded-t-3xl px-5 pt-5 max-w-[480px] w-full mx-auto overflow-y-auto" style={{ maxHeight: "75vh", paddingBottom: "calc(env(safe-area-inset-bottom, 0px) + 88px)" }} onClick={e => e.stopPropagation()}>
         <div className="w-9 h-1 bg-[#e0d8cc] rounded-full mx-auto mb-5" />
         <p className="font-serif font-semibold text-[18px] text-forest mb-4 text-center">{zone.name}</p>
 
@@ -320,7 +320,7 @@ function TaskSheet({ info, onClose }: { info: TaskSheetInfo; onClose: () => void
   const [, navigate] = useLocation();
   return (
     <div className="fixed inset-0 z-50 flex flex-col justify-end bg-black/30" onClick={onClose}>
-      <div className="bg-[#faf6ef] rounded-t-[20px] px-5 pt-4 pb-10 max-w-[480px] w-full mx-auto overflow-y-auto" style={{ maxHeight: "70vh" }} onClick={e => e.stopPropagation()}>
+      <div className="bg-[#faf6ef] rounded-t-[20px] px-5 pt-4 max-w-[480px] w-full mx-auto overflow-y-auto" style={{ maxHeight: "70vh", paddingBottom: "calc(env(safe-area-inset-bottom, 0px) + 88px)" }} onClick={e => e.stopPropagation()}>
         <div className="w-9 h-1 bg-[#e0d8cc] rounded-full mx-auto mb-4" />
         <div className="flex items-center gap-3 mb-3">
           <div className="w-11 h-11 rounded-full overflow-hidden border-2 border-white shrink-0" style={{ boxShadow:"0 2px 8px rgba(0,0,0,0.2)" }}>

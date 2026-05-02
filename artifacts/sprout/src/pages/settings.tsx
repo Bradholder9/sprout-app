@@ -55,7 +55,7 @@ function LocationBottomSheet({ onClose, onSaved }: { onClose: () => void; onSave
 
   return (
     <div className="fixed inset-0 z-50 flex flex-col justify-end" style={{ background: "rgba(0,0,0,0.4)" }}>
-      <div className="bg-cream rounded-t-[24px] px-5 pt-5 pb-8 flex flex-col gap-5 max-h-[90dvh] overflow-y-auto">
+      <div className="bg-cream rounded-t-[24px] px-5 pt-5 flex flex-col gap-5 max-h-[90dvh] overflow-y-auto" style={{ paddingBottom: "calc(env(safe-area-inset-bottom, 0px) + 88px)" }}>
         <div className="flex items-center justify-between mb-1">
           <p className="font-serif font-medium text-[18px] text-forest">Update your location</p>
           <button onClick={onClose} className="p-1 rounded-full"><X size={20} className="text-sage" /></button>
