@@ -1,9 +1,11 @@
 import { useState } from "react";
 import { Link, useLocation } from "wouter";
-import { useListPlants, getListPlantsQueryKey } from "@workspace/api-client-react";
+import { useListPlants, useDeletePlant, getListPlantsQueryKey } from "@workspace/api-client-react";
 import type { Plant } from "@workspace/api-client-react";
+import { useQueryClient } from "@tanstack/react-query";
+import { useToast } from "@/hooks/use-toast";
 import BottomNav from "@/components/BottomNav";
-import { Droplets, Sprout, Scissors, Calendar, Leaf, ShoppingCart } from "lucide-react";
+import { Droplets, Sprout, Scissors, Calendar, Leaf, ShoppingCart, Trash2 } from "lucide-react";
 import GardenMapInline from "./garden-map";
 
 const GARDEN_TABS = ["Map", "List", "Calendar", "Shopping"] as const;
@@ -29,38 +31,71 @@ function PlantFallback() {
   );
 }
 
-function PlantCard({ plant }: { plant: Plant }) {
+function PlantCard({ plant, onDelete }: { plant: Plant; onDelete: (id: number) => void }) {
+  const [confirmDelete, setConfirmDelete] = useState(false);
+
   return (
-    <Link to={`/plant/${plant.id}`} data-testid={`plant-card-${plant.id}`}>
-      <div className="bg-parchment border border-border-color rounded-2xl overflow-hidden active:scale-[0.98] transition-transform cursor-pointer">
-        <div className="h-[120px] relative overflow-hidden">
-          {plant.displayPhotoUrl ? (
-            <img src={plant.displayPhotoUrl} alt={plant.commonName} className="w-full h-full object-cover" />
-          ) : (
-            <PlantFallback />
-          )}
-          {plant.locationType && (
-            <span className="absolute top-2 right-2 px-2 py-0.5 rounded-full bg-forest text-cream font-sans text-[10px] capitalize">
-              {plant.locationType}
-            </span>
-          )}
+    <div className="relative" data-testid={`plant-card-${plant.id}`}>
+      {confirmDelete ? (
+        <div className="bg-parchment border border-border-color rounded-2xl overflow-hidden h-full flex flex-col items-center justify-center gap-3 p-4" style={{ minHeight: 185 }}>
+          <p className="font-serif text-sm text-forest text-center leading-snug">Remove {plant.nickname ?? plant.commonName}?</p>
+          <p className="font-sans text-[11px] text-sage text-center">This deletes all tasks and schedule data.</p>
+          <div className="flex gap-2 w-full">
+            <button
+              className="flex-1 py-2 rounded-xl border border-border-color font-sans text-sm text-sage"
+              onClick={() => setConfirmDelete(false)}
+            >
+              Cancel
+            </button>
+            <button
+              className="flex-1 py-2 rounded-xl bg-terracotta font-sans text-sm text-cream"
+              onClick={() => onDelete(plant.id)}
+              data-testid={`confirm-delete-${plant.id}`}
+            >
+              Delete
+            </button>
+          </div>
         </div>
-        <div className="p-3">
-          <p className="font-serif font-medium text-sm text-forest leading-tight truncate">
-            {plant.nickname ?? plant.commonName}
-          </p>
-          {plant.scientificName && (
-            <p className="font-sans text-[11px] text-sage italic mt-0.5 truncate">{plant.scientificName}</p>
-          )}
-          {plant.nextTask && (
-            <div className="flex items-center gap-1 mt-2">
-              {taskTypeIcon(plant.nextTask.taskType)}
-              <span className="font-sans text-[11px] text-sage truncate">{plant.nextTask.taskTitle}</span>
+      ) : (
+        <Link to={`/plant/${plant.id}`}>
+          <div className="bg-parchment border border-border-color rounded-2xl overflow-hidden active:scale-[0.98] transition-transform cursor-pointer">
+            <div className="h-[120px] relative overflow-hidden">
+              {plant.displayPhotoUrl ? (
+                <img src={plant.displayPhotoUrl} alt={plant.commonName} className="w-full h-full object-cover" />
+              ) : (
+                <PlantFallback />
+              )}
+              {plant.locationType && (
+                <span className="absolute top-2 right-2 px-2 py-0.5 rounded-full bg-forest text-cream font-sans text-[10px] capitalize">
+                  {plant.locationType}
+                </span>
+              )}
+              <button
+                className="absolute top-2 left-2 w-7 h-7 rounded-full bg-white/80 flex items-center justify-center shadow-sm"
+                onClick={(e) => { e.preventDefault(); e.stopPropagation(); setConfirmDelete(true); }}
+                data-testid={`delete-plant-${plant.id}`}
+              >
+                <Trash2 size={13} className="text-terracotta" />
+              </button>
             </div>
-          )}
-        </div>
-      </div>
-    </Link>
+            <div className="p-3">
+              <p className="font-serif font-medium text-sm text-forest leading-tight truncate">
+                {plant.nickname ?? plant.commonName}
+              </p>
+              {plant.scientificName && (
+                <p className="font-sans text-[11px] text-sage italic mt-0.5 truncate">{plant.scientificName}</p>
+              )}
+              {plant.nextTask && (
+                <div className="flex items-center gap-1 mt-2">
+                  {taskTypeIcon(plant.nextTask.taskType)}
+                  <span className="font-sans text-[11px] text-sage truncate">{plant.nextTask.taskTitle}</span>
+                </div>
+              )}
+            </div>
+          </div>
+        </Link>
+      )}
+    </div>
   );
 }
 
@@ -81,6 +116,8 @@ function AddPlantCard() {
 
 function ListTab() {
   const [activeFilter, setActiveFilter] = useState<PlantFilter>("All");
+  const queryClient = useQueryClient();
+  const { toast } = useToast();
   const params = (() => {
     if (activeFilter === "Indoor") return { locationType: "indoor" };
     if (activeFilter === "Outdoor") return { locationType: "outdoor" };
@@ -90,6 +127,18 @@ function ListTab() {
   const { data: plants, isLoading } = useListPlants(params, {
     query: { queryKey: getListPlantsQueryKey(params) },
   });
+  const { mutate: deletePlant } = useDeletePlant();
+
+  const handleDelete = (plantId: number) => {
+    deletePlant({ plantId }, {
+      onSuccess: () => {
+        queryClient.invalidateQueries({ queryKey: getListPlantsQueryKey({}) });
+        queryClient.invalidateQueries({ queryKey: getListPlantsQueryKey(params) });
+        toast({ title: "Plant removed." });
+      },
+      onError: () => toast({ title: "Couldn't delete plant — please try again.", variant: "destructive" }),
+    });
+  };
 
   return (
     <>
@@ -114,7 +163,7 @@ function ListTab() {
           </div>
         ) : (
           <div className="grid grid-cols-2 gap-3">
-            {(plants ?? []).map((plant) => <PlantCard key={plant.id} plant={plant} />)}
+            {(plants ?? []).map((plant) => <PlantCard key={plant.id} plant={plant} onDelete={handleDelete} />)}
             <AddPlantCard />
           </div>
         )}

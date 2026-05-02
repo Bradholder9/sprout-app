@@ -150,6 +150,7 @@ function seasonBg(season: string) {
 // ── Main component ─────────────────────────────────────────────────────────────
 
 export default function Home() {
+  const [, navigate] = useLocation();
   const { user: clerkUser } = useUser();
   const queryClient = useQueryClient();
   const { toast } = useToast();
@@ -230,7 +231,6 @@ export default function Home() {
     .slice(0, 3);
 
   const pendingCount = activeTasks.length;
-  const [, navigate] = useLocation();
 
   return (
     <div className="min-h-[100dvh] bg-cream pb-20 max-w-[480px] mx-auto">
