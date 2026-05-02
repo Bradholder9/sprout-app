@@ -1,0 +1,728 @@
+# Replit Build Prompt — Frost Date Accuracy Engine
+
+## Replace zone-based averages with ERA5 statistical calculation + live forecast integration
+
+Bailey’s concern is valid and critical: planting frost-sensitive plants too
+early kills them. The current approach uses hardiness zone averages, which
+can be off by 15+ days for a specific location. This prompt replaces that
+with three layers of accuracy:
+
+Layer 1 — ERA5 statistical calculation from actual temperature history
+at the user’s exact coordinates (not zone averages)
+
+Layer 2 — Multiple probability thresholds so Bailey understands the real risk,
+not just a single date presented as gospel
+
+Layer 3 — Live 14-day frost forecast checked before planting, alerting Bailey
+if frost is actually predicted even after her “safe” date
+
+All three layers use Open-Meteo. No API key required. Completely free.
+
+-----
+
+## The honest framing — communicate this to Bailey clearly
+
+Frost dates are statistical probabilities, not guarantees. No source in the
+world can say “May 5th is definitely the last frost” because in any given
+year the last frost could be April 20th or May 20th — a 15-day variance is
+normal even with perfect data. The goal is not false precision. The goal is:
+
+1. The most accurate probability estimate possible for her exact location
+1. A clear safe date that accounts for the variance (10% chance of frost)
+1. A live check so this year’s actual weather overrides the statistics
+
+Never show Bailey a single date as if it’s definitive.
+Always show the range and the confidence level.
+
+-----
+
+## Step 1 — Replace /server/ai/climate.js frost date calculation
+
+Replace the current frost date logic entirely with this ERA5-based calculation.
+The existing NRC zone API call stays — we still need the zone number.
+Only the frost date calculation changes.
+
+```javascript
+/**
+ * Calculate frost dates from 30 years of ERA5 temperature data
+ * at the user's exact coordinates.
+ *
+ * Why this is better than zone averages:
+ * - Zone averages cover large areas with significant internal variation
+ * - ERA5 at 0.1° resolution (~10km) is specific to this location
+ * - 30 years of actual temperature history, not modelled estimates
+ * - We calculate multiple probability thresholds, not just the average
+ *
+ * API: Open-Meteo Historical Weather (ERA5-Land)
+ * Cost: Free. No API key required.
+ * Endpoint: https://archive-api.open-meteo.com/v1/archive
+ */
+
+const OPEN_METEO_ARCHIVE = 'https://archive-api.open-meteo.com/v1/archive';
+
+async function calculateFrostDatesFromERA5(lat, lon) {
+  // Pull 30 years of daily minimum temperatures
+  // 1991-2020 is the WMO standard climate normal period
+  // This matches what Environment Canada and NOAA use for their published normals
+  const endYear = 2020;
+  const startYear = 1991;
+
+  console.log(`Fetching ERA5 frost data for ${lat.toFixed(3)}, ${lon.toFixed(3)} (${startYear}-${endYear})`);
+
+  const url = new URL(OPEN_METEO_ARCHIVE);
+  url.searchParams.set('latitude', lat.toFixed(4));
+  url.searchParams.set('longitude', lon.toFixed(4));
+  url.searchParams.set('start_date', `${startYear}-01-01`);
+  url.searchParams.set('end_date', `${endYear}-12-31`);
+  url.searchParams.set('daily', 'temperature_2m_min');
+  url.searchParams.set('timezone', 'America/Toronto'); // adjust per country
+  url.searchParams.set('temperature_unit', 'celsius');
+
+  const response = await fetch(url.toString());
+  if (!response.ok) {
+    throw new Error(`Open-Meteo ERA5 request failed: ${response.status}`);
+  }
+
+  const data = await response.json();
+
+  if (!data.daily || !data.daily.time || !data.daily.temperature_2m_min) {
+    throw new Error('Open-Meteo ERA5 returned unexpected data format');
+  }
+
+  // Parse the daily data into a usable structure
+  const dailyData = data.daily.time.map((date, i) => ({
+    date,
+    year: parseInt(date.substring(0, 4)),
+    month: parseInt(date.substring(5, 7)),
+    day: parseInt(date.substring(8, 10)),
+    minTemp: data.daily.temperature_2m_min[i]
+  })).filter(d => d.minTemp !== null); // remove missing data points
+
+  // Calculate frost dates for each year
+  const frostDates = calculateAnnualFrostDates(dailyData, startYear, endYear);
+
+  // Calculate statistical summaries at multiple probability thresholds
+  const springFrost = analyzeSpringFrostDates(frostDates.lastSpringFrost);
+  const fallFrost = analyzeFallFrostDates(frostDates.firstFallFrost);
+
+  return {
+    last_spring_frost: springFrost,
+    first_fall_frost: fallFrost,
+    growing_season_days_avg: Math.round(
+      fallFrost.day_of_year_avg - springFrost.day_of_year_avg
+    ),
+    data_source: 'ERA5-Land reanalysis (Open-Meteo)',
+    climate_period: `${startYear}–${endYear}`,
+    coordinates_used: { lat: parseFloat(lat.toFixed(4)), lon: parseFloat(lon.toFixed(4)) },
+    years_analysed: frostDates.yearsWithData
+  };
+}
+
+/**
+ * For each year, find the last spring frost and first fall frost.
+ * Frost = any day where minimum temperature drops to 0°C or below.
+ * Spring frost = the last such day between January 1 and June 30.
+ * Fall frost = the first such day between July 1 and December 31.
+ */
+function calculateAnnualFrostDates(dailyData, startYear, endYear) {
+  const lastSpringFrost = [];
+  const firstFallFrost = [];
+  let yearsWithData = 0;
+
+  for (let year = startYear; year <= endYear; year++) {
+    const yearData = dailyData.filter(d => d.year === year);
+    if (yearData.length < 300) continue; // skip incomplete years
+    yearsWithData++;
+
+    // Last spring frost: last day with temp ≤ 0°C in Jan-Jun
+    const springDays = yearData
+      .filter(d => d.month <= 6 && d.minTemp <= 0)
+      .sort((a, b) => b.date.localeCompare(a.date)); // sort descending
+
+    if (springDays.length > 0) {
+      const lastFrost = springDays[0];
+      lastSpringFrost.push({
+        year,
+        date: lastFrost.date,
+        month: lastFrost.month,
+        day: lastFrost.day,
+        day_of_year: getDayOfYear(lastFrost.month, lastFrost.day)
+      });
+    }
+
+    // First fall frost: first day with temp ≤ 0°C in Jul-Dec
+    const fallDays = yearData
+      .filter(d => d.month >= 7 && d.minTemp <= 0)
+      .sort((a, b) => a.date.localeCompare(b.date)); // sort ascending
+
+    if (fallDays.length > 0) {
+      const firstFrost = fallDays[0];
+      firstFallFrost.push({
+        year,
+        date: firstFrost.date,
+        month: firstFrost.month,
+        day: firstFrost.day,
+        day_of_year: getDayOfYear(firstFrost.month, firstFrost.day)
+      });
+    }
+  }
+
+  return { lastSpringFrost, firstFallFrost, yearsWithData };
+}
+
+/**
+ * Statistical analysis of spring frost dates across all years.
+ * Returns multiple probability thresholds.
+ *
+ * Key thresholds:
+ * - 50th percentile (median): the "average" last frost — 50% chance frost after this
+ * - 30th percentile: used by Almanac/Environment Canada for published dates
+ * - 10th percentile: used by Sprout as "safe planting date" — 90% chance frost done
+ *
+ * For spring frost, LATER dates = more conservative (safer for plants).
+ * A later date means we waited longer to ensure frost is truly done.
+ */
+function analyzeSpringFrostDates(frostDates) {
+  if (frostDates.length === 0) {
+    return null; // No frost data — likely a tropical/subtropical location
+  }
+
+  const doys = frostDates.map(d => d.day_of_year).sort((a, b) => a - b);
+  const n = doys.length;
+
+  return {
+    // The average last frost date (50% probability)
+    avg_date: dayOfYearToMMDD(percentile(doys, 50)),
+    avg_day_of_year: percentile(doys, 50),
+
+    // Environment Canada / Almanac standard (30% probability of frost after this)
+    p30_date: dayOfYearToMMDD(percentile(doys, 30)),
+
+    // Sprout's "safe planting date" (10% probability of frost after this)
+    // This means 9 out of 10 years, frost is done by this date
+    // Still not 100% — that's impossible — but very conservative
+    p10_date: dayOfYearToMMDD(percentile(doys, 10)),
+    // NOTE: For spring frost, the 90th percentile of LAST frost dates
+    // is actually the 10% probability threshold — verify this is correct:
+    // If 90% of years have their last frost BEFORE day X, then there's
+    // only a 10% chance of frost after day X. That's p90, not p10.
+    safe_planting_date: dayOfYearToMMDD(percentile(doys, 90)),
+
+    // Earliest and latest recorded last frost (shows the real variance)
+    earliest_on_record: dayOfYearToMMDD(doys[0]),
+    latest_on_record: dayOfYearToMMDD(doys[n - 1]),
+    range_days: doys[n - 1] - doys[0],
+
+    // Years of data used
+    years_of_data: n,
+
+    // Average day of year (for Growing Season calculation)
+    day_of_year_avg: Math.round(percentile(doys, 50))
+  };
+}
+
+/**
+ * Statistical analysis of fall frost dates.
+ * For fall frost, EARLIER dates = more conservative (safer for plants).
+ * A 10% safe date means: 90% chance the first fall frost is AFTER this date.
+ * That's the p10 threshold for fall.
+ */
+function analyzeFallFrostDates(frostDates) {
+  if (frostDates.length === 0) return null;
+
+  const doys = frostDates.map(d => d.day_of_year).sort((a, b) => a - b);
+  const n = doys.length;
+
+  return {
+    avg_date: dayOfYearToMMDD(percentile(doys, 50)),
+    avg_day_of_year: percentile(doys, 50),
+    p70_date: dayOfYearToMMDD(percentile(doys, 70)), // Almanac standard for fall
+    // Safe harvest/protection date: 90% of years have first frost AFTER this date
+    safe_date: dayOfYearToMMDD(percentile(doys, 10)),
+    earliest_on_record: dayOfYearToMMDD(doys[0]),
+    latest_on_record: dayOfYearToMMDD(doys[n - 1]),
+    range_days: doys[n - 1] - doys[0],
+    years_of_data: n,
+    day_of_year_avg: Math.round(percentile(doys, 50))
+  };
+}
+
+// Statistical percentile calculation (linear interpolation)
+function percentile(sorted, p) {
+  if (sorted.length === 0) return null;
+  if (sorted.length === 1) return sorted[0];
+  const idx = (p / 100) * (sorted.length - 1);
+  const lower = Math.floor(idx);
+  const upper = Math.ceil(idx);
+  if (lower === upper) return sorted[lower];
+  return Math.round(sorted[lower] + (sorted[upper] - sorted[lower]) * (idx - lower));
+}
+
+function getDayOfYear(month, day) {
+  const daysInMonth = [0,31,28,31,30,31,30,31,31,30,31,30,31];
+  let doy = day;
+  for (let m = 1; m < month; m++) doy += daysInMonth[m];
+  return doy;
+}
+
+function dayOfYearToMMDD(doy) {
+  if (!doy) return null;
+  const daysInMonth = [0,31,28,31,30,31,30,31,31,30,31,30,31];
+  let month = 1;
+  let remaining = doy;
+  while (remaining > daysInMonth[month] && month < 12) {
+    remaining -= daysInMonth[month];
+    month++;
+  }
+  return `${String(month).padStart(2,'0')}-${String(remaining).padStart(2,'0')}`;
+}
+
+module.exports = { calculateFrostDatesFromERA5 };
+```
+
+-----
+
+## Step 2 — Update climate profile to store full frost data
+
+The climate profile stored in the user’s record must be updated to store
+all three probability thresholds, not just one date.
+
+Update the climate profile JSON structure:
+
+```javascript
+// In generateClimateProfile() — after ERA5 calculation:
+const frostData = await calculateFrostDatesFromERA5(coords.lat, coords.lon);
+
+const climateProfile = {
+  // ... existing fields (city, province, zone etc.) ...
+
+  // REPLACE the old single frost date fields with this:
+  frost: {
+    // Spring frost — when does freezing weather end?
+    last_spring_frost: {
+      avg_date: frostData.last_spring_frost.avg_date,
+      // "Frost is typically done by this date"
+      // 50% chance of frost after this — do not use for tender plants
+
+      safe_planting_date: frostData.last_spring_frost.safe_planting_date,
+      // "Safe to plant frost-sensitive plants after this date"
+      // Only 10% of years have frost after this date
+      // This is what Sprout uses for tomatoes, basil, peppers etc.
+
+      published_date: frostData.last_spring_frost.p30_date,
+      // The date Environment Canada / Almanac would publish
+      // 30% probability — matches what users may have seen elsewhere
+
+      earliest_on_record: frostData.last_spring_frost.earliest_on_record,
+      latest_on_record: frostData.last_spring_frost.latest_on_record,
+      range_days: frostData.last_spring_frost.range_days,
+      years_of_data: frostData.last_spring_frost.years_of_data
+    },
+
+    // Fall frost — when does freezing weather begin?
+    first_fall_frost: {
+      avg_date: frostData.first_fall_frost.avg_date,
+      safe_date: frostData.first_fall_frost.safe_date,
+      // "90% of years, first fall frost comes AFTER this date"
+      // Use this for "bring plants inside by" advice
+
+      published_date: frostData.first_fall_frost.p70_date,
+      earliest_on_record: frostData.first_fall_frost.earliest_on_record,
+      latest_on_record: frostData.first_fall_frost.latest_on_record,
+      range_days: frostData.first_fall_frost.range_days,
+      years_of_data: frostData.first_fall_frost.years_of_data
+    },
+
+    growing_season_days: frostData.growing_season_days_avg,
+    data_source: frostData.data_source,
+    climate_period: frostData.climate_period,
+    coordinates: frostData.coordinates_used
+  },
+
+  // Legacy fields — keep for backward compatibility with existing code
+  // but populate from the new structure:
+  last_frost_avg: frostData.last_spring_frost.avg_date,
+  last_frost_safe: frostData.last_spring_frost.safe_planting_date,
+  first_frost_avg: frostData.first_fall_frost.avg_date,
+  growing_season_days: frostData.growing_season_days_avg
+};
+```
+
+-----
+
+## Step 3 — Live forecast frost check
+
+This is the layer that saves plants. Before Bailey plants anything
+frost-sensitive, check whether frost is actually forecast in the
+next 14 days at her location. If it is, warn her immediately.
+
+This is a real-time check — not historical data.
+
+```javascript
+/**
+ * Check the 14-day forecast for frost risk.
+ * Uses Open-Meteo Forecast API — free, no key required.
+ * Call this when:
+ * 1. User is about to plant a frost-sensitive plant (show warning inline)
+ * 2. Each morning for plants already in the ground (generate alerts)
+ * 3. When user views any frost-sensitive plant's profile in spring/fall
+ */
+
+const OPEN_METEO_FORECAST = 'https://api.open-meteo.com/v1/forecast';
+
+async function checkFrostForecast(lat, lon) {
+  const url = new URL(OPEN_METEO_FORECAST);
+  url.searchParams.set('latitude', lat.toFixed(4));
+  url.searchParams.set('longitude', lon.toFixed(4));
+  url.searchParams.set('daily', 'temperature_2m_min,precipitation_probability_max');
+  url.searchParams.set('temperature_unit', 'celsius');
+  url.searchParams.set('timezone', 'auto');
+  url.searchParams.set('forecast_days', '14');
+
+  const response = await fetch(url.toString());
+  if (!response.ok) throw new Error(`Forecast API failed: ${response.status}`);
+  const data = await response.json();
+
+  const forecastDays = data.daily.time.map((date, i) => ({
+    date,
+    min_temp: data.daily.temperature_2m_min[i],
+    frost_risk: data.daily.temperature_2m_min[i] <= 0,
+    // Light frost risk: 0°C to 2°C (can damage tender plants)
+    light_frost_risk: data.daily.temperature_2m_min[i] <= 2 && data.daily.temperature_2m_min[i] > 0,
+    days_from_now: i
+  }));
+
+  const frostDays = forecastDays.filter(d => d.frost_risk);
+  const lightFrostDays = forecastDays.filter(d => d.light_frost_risk);
+  const nextFrost = frostDays[0] || null;
+  const nextLightFrost = lightFrostDays[0] || null;
+
+  return {
+    has_frost_in_forecast: frostDays.length > 0,
+    has_light_frost_risk: lightFrostDays.length > 0,
+    frost_days: frostDays,
+    next_frost_date: nextFrost?.date || null,
+    next_frost_min_temp: nextFrost?.min_temp || null,
+    days_until_next_frost: nextFrost?.days_from_now || null,
+    all_forecast_days: forecastDays,
+    forecast_generated: new Date().toISOString(),
+    safe_to_plant_now: frostDays.length === 0 && lightFrostDays.length === 0
+  };
+}
+
+module.exports = { checkFrostForecast };
+```
+
+-----
+
+## Step 4 — Frost check route
+
+```javascript
+// GET /api/climate/frost-forecast
+// Called by the frontend before planting or on plant profile open
+router.get('/frost-forecast', authenticateToken, async (req, res) => {
+  try {
+    const user = await db.get(
+      'SELECT climate_profile FROM users WHERE id = ?',
+      [req.user.id]
+    );
+    if (!user?.climate_profile) {
+      return res.status(400).json({ error: 'Location not set' });
+    }
+
+    const climate = JSON.parse(user.climate_profile);
+    const lat = climate.frost?.coordinates?.lat || climate.lat;
+    const lon = climate.frost?.coordinates?.lon || climate.lon;
+
+    if (!lat || !lon) {
+      return res.status(400).json({ error: 'Coordinates not available' });
+    }
+
+    const forecast = await checkFrostForecast(lat, lon);
+
+    // Cache for 3 hours — frost forecasts don't change minute to minute
+    res.set('Cache-Control', 'max-age=10800');
+    res.json({ frost_forecast: forecast });
+  } catch (err) {
+    console.error('Frost forecast error:', err);
+    res.status(500).json({ error: 'Could not retrieve frost forecast' });
+  }
+});
+```
+
+-----
+
+## Step 5 — Daily frost alert task generation
+
+Run this every morning (use a cron job or trigger it on first app open of the day).
+Checks the forecast and creates urgent frost alert tasks for any outdoor
+frost-sensitive plants when frost is predicted within 48 hours.
+
+```javascript
+async function generateFrostAlerts(userId, climateProfile) {
+  const lat = climateProfile.frost?.coordinates?.lat || climateProfile.lat;
+  const lon = climateProfile.frost?.coordinates?.lon || climateProfile.lon;
+
+  const forecast = await checkFrostForecast(lat, lon);
+
+  // Only generate alerts if frost within 48 hours
+  const immediateFrost = forecast.frost_days.filter(d => d.days_from_now <= 2);
+  if (immediateFrost.length === 0) return;
+
+  const nextFrostDate = immediateFrost[0].date;
+  const minTemp = immediateFrost[0].min_temp;
+
+  // Get all outdoor frost-sensitive plants for this user
+  const frostSensitivePlants = await db.all(
+    `SELECT id, common_name, nickname, location_type, schedule
+     FROM plants
+     WHERE user_id = ? AND location_type != 'indoor'`,
+    [userId]
+  );
+
+  for (const plant of frostSensitivePlants) {
+    const schedule = plant.schedule ? JSON.parse(plant.schedule) : null;
+    if (!schedule?.frost_sensitive) continue;
+
+    const plantName = plant.nickname || plant.common_name;
+    const frostAction = schedule.frost_action || 'Protect from frost or bring containers inside.';
+
+    // Check if frost alert already exists for this plant and date
+    const existingAlert = await db.get(
+      `SELECT id FROM tasks
+       WHERE plant_id = ? AND task_type = 'protect'
+       AND due_date = ? AND task_title LIKE '%frost%'`,
+      [plant.id, nextFrostDate]
+    );
+
+    if (!existingAlert) {
+      await db.run(
+        `INSERT INTO tasks (plant_id, user_id, task_type, task_title,
+         task_detail, data_source, due_date, priority)
+         VALUES (?, ?, 'protect', ?, ?, 'forecast', ?, 'critical')`,
+        [
+          plant.id, userId,
+          `⚠️ Frost alert — ${plantName}`,
+          `Frost predicted ${nextFrostDate} (min ${minTemp}°C). ${frostAction}`,
+          nextFrostDate
+        ]
+      );
+      console.log(`Frost alert created for ${plantName} — frost ${nextFrostDate}`);
+    }
+  }
+}
+```
+
+-----
+
+## Step 6 — UI: How to show frost dates to Bailey
+
+### Location setup success state — show the full picture
+
+Replace the single “Safe planting date: May 17” line with this:
+
+```
+Paris, ON ✓
+Zone 6a · 169 growing days
+
+Last spring frost
+Average: May 3        ← 50% probability
+Almanac date: Apr 28  ← 30% probability (what Environment Canada publishes)
+Safe to plant: May 17 ← 10% probability (only 1 in 10 years has frost after this)
+Earliest on record: Apr 2 · Latest: May 26 (30-year range)
+
+First fall frost
+Average: Oct 8
+Earliest on record: Sep 12 · Latest: Oct 28
+```
+
+Styling:
+The three spring frost dates are the most important visual.
+Show them in a 3-column mini-grid inside the success card:
+
+```
+┌─────────────────────────────────────────────────────┐
+│  ❄️ Spring frost dates — Paris, ON                   │
+│                                                       │
+│  Apr 28        May 3          May 17                  │
+│  Almanac       Average        Safe to plant           │
+│  30% risk      50% risk       10% risk                │
+└─────────────────────────────────────────────────────┘
+```
+
+Each column: Cormorant Garamond 500 18px forest for the date,
+DM Sans 500 10px sage for the label, DM Sans 400 9px sage for the risk %.
+
+Small disclaimer below the grid in 9px sage italic:
+“Based on 30 years of temperature data (1991–2020) at your exact coordinates.
+Frost is still possible after the safe date — always check the current forecast.”
+
+### Plant profile — frost sensitive banner
+
+When a plant is frost-sensitive, show a banner that uses the real numbers:
+
+**Before safe planting date:**
+Amber banner (amber-light bg, amber left border):
+“❄️ Safe to plant after May 17 — frost likely before then”
+Subtext: “Paris, ON average last frost: May 3. In 9 out of 10 years,
+frost is done by May 17. Always check the forecast before planting.”
+
+**Between average and safe date (May 3–17):**
+Amber banner:
+“⚠️ Planting risk window — frost still possible”
+Subtext: “May 3 is the average last frost, but frost has occurred as late
+as May 26 in Paris, ON. Check the 14-day forecast before planting outdoors.”
+
+**After safe planting date + no frost in forecast:**
+Green banner:
+“✓ Safe to plant in Paris, ON”
+Subtext: “Past your safe planting date (May 17) and no frost in the
+14-day forecast.”
+
+**Any time + frost in 14-day forecast:**
+Red banner — always overrides the above:
+“🚨 Frost forecast — do not plant outdoors yet”
+Subtext: “Frost predicted [date] (forecast low: [temp]°C).
+[frost_action from schedule]. Check again after [date + 1 day].”
+
+**Fall — approaching first fall frost:**
+Amber banner when within 3 weeks of first_fall_frost.avg_date:
+“❄️ Frost season approaching — protect tender plants by [safe_date]”
+Subtext: “Average first frost in Paris, ON: [avg_date]. In 9 out of 10
+years, first frost comes after [safe_date] — but it can arrive as
+early as [earliest_on_record].”
+
+-----
+
+## Step 7 — Settings: frost date display
+
+In the Settings location card, show the full frost picture:
+
+```
+FROST DATES — PARIS, ON
+
+Spring (last frost)
+    Almanac date     Apr 28   ← what you may have seen published elsewhere
+    Average          May 3    ← 50% probability
+    Safe to plant    May 17   ← 90% confidence no frost after this
+
+Fall (first frost)
+    Average          Oct 8
+    Protect by       Sep 18   ← 90% confidence frost comes after this
+
+30-year range: Apr 2 – May 26 (spring) · Sep 12 – Oct 28 (fall)
+Based on ERA5 temperature data 1991–2020 at your exact coordinates.
+```
+
+The “30-year range” line is crucial — it shows Bailey that frost dates
+are not a fixed fact but a probability distribution. Seeing “Apr 2 – May 26”
+tells her there’s a 7-week window of uncertainty, which explains why a
+single date can never be fully trusted.
+
+-----
+
+## Step 8 — Caching strategy
+
+ERA5 frost date calculation makes multiple API calls (30 years of daily data).
+Cache the result aggressively — this data changes once per year at most.
+
+```javascript
+// Cache frost data in the users.climate_profile JSON
+// Re-fetch only if: user changes location, OR > 365 days since last fetch
+
+async function getFrostData(userId, lat, lon, forceRefresh = false) {
+  const user = await db.get('SELECT climate_profile FROM users WHERE id = ?', [userId]);
+  const profile = user?.climate_profile ? JSON.parse(user.climate_profile) : null;
+
+  const lastFetch = profile?.frost?.fetched_at;
+  const cacheAge = lastFetch
+    ? (Date.now() - new Date(lastFetch).getTime()) / (1000 * 60 * 60 * 24)
+    : 999;
+
+  // Use cache if less than 365 days old and not forcing refresh
+  if (profile?.frost && cacheAge < 365 && !forceRefresh) {
+    console.log(`Using cached frost data (${Math.round(cacheAge)} days old)`);
+    return profile.frost;
+  }
+
+  console.log('Fetching fresh ERA5 frost data...');
+  const frostData = await calculateFrostDatesFromERA5(lat, lon);
+  frostData.fetched_at = new Date().toISOString();
+  return frostData;
+}
+```
+
+-----
+
+## Step 9 — Update schedule.js to use the new frost date structure
+
+In buildClimateContext() within schedule.js, pass the full frost data:
+
+```javascript
+function buildClimateContext(profile, locationType) {
+  const frost = profile.frost;
+  return [
+    `Location: ${profile.city}, ${profile.province}`,
+    `Hardiness zone: ${profile.zone_display} (NRC verified)`,
+    `Climate period: ${frost?.climate_period || '1991-2020'}`,
+    ``,
+    `SPRING FROST (when does freezing weather end?):`,
+    `  Average last frost: ${frost?.last_spring_frost?.avg_date || profile.last_frost_avg}`,
+    `  Almanac date (30% risk): ${frost?.last_spring_frost?.published_date || ''}`,
+    `  SAFE PLANTING DATE (10% risk): ${frost?.last_spring_frost?.safe_planting_date || profile.last_frost_safe}`,
+    `  Earliest on record: ${frost?.last_spring_frost?.earliest_on_record || ''}`,
+    `  Latest on record: ${frost?.last_spring_frost?.latest_on_record || ''}`,
+    ``,
+    `FALL FROST (when does freezing weather begin?):`,
+    `  Average first frost: ${frost?.first_fall_frost?.avg_date || profile.first_frost_avg}`,
+    `  Earliest on record: ${frost?.first_fall_frost?.earliest_on_record || ''}`,
+    `  Latest on record: ${frost?.first_fall_frost?.latest_on_record || ''}`,
+    ``,
+    `Growing season (avg to avg): ${frost?.growing_season_days || profile.growing_season_days} days`,
+    `Data source: ${frost?.data_source || 'ERA5 reanalysis'}`
+  ].join('\n');
+}
+```
+
+-----
+
+## Verification checklist
+
+### ERA5 calculation
+
+- [ ] Log: “Fetching ERA5 frost data for 43.2xxx, -80.3xxx (1991–2020)”
+- [ ] Paris, ON results approximately:
+  Average last spring frost: May 1–5
+  Safe planting date (90% confidence): May 15–20
+  Almanac date: Apr 25–May 1
+  Average first fall frost: Oct 5–12
+- [ ] 30-year range for Paris, ON spans at least 3 weeks
+- [ ] ERA5 data is cached in climate_profile after first fetch
+- [ ] Cache is used on subsequent requests (log: “Using cached frost data”)
+- [ ] Cache expires after 365 days and refetches
+
+### Live forecast
+
+- [ ] /api/climate/frost-forecast returns forecast data
+- [ ] has_frost_in_forecast correctly identifies frost days (≤ 0°C)
+- [ ] safe_to_plant_now is false when frost predicted in 14 days
+- [ ] Frost alerts generated for frost-sensitive plants when frost within 48h
+- [ ] No duplicate frost alerts created for same plant + same date
+
+### UI display
+
+- [ ] Location setup shows 3-column frost grid (Almanac / Average / Safe)
+- [ ] Risk percentages shown below each date
+- [ ] 30-year range shown in smaller text
+- [ ] ERA5 disclaimer shown (“Based on 30 years of temperature data…”)
+- [ ] Plant profile shows correct frost banner for current date
+- [ ] Red “🚨 Frost forecast” banner appears when forecast has frost
+- [ ] Red banner overrides all other banners when active
+- [ ] Green “✓ Safe to plant” banner shows after safe date + no forecast frost
+- [ ] Settings shows full frost date breakdown including ranges
+
+### Schedule accuracy
+
+- [ ] Schedule.js receives full frost date context including ranges
+- [ ] safe_planting_date in generated schedules matches climate profile safe date
+- [ ] frost_action in schedules references actual forecast date when applicable

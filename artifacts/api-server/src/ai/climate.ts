@@ -12,9 +12,19 @@ export interface ClimateProfile {
   climateType?: string;
   climateDescription: string;
   // Frost dates — MM-DD format (null for frost-free locations)
-  firstFrost: string | null;
-  lastFrost: string | null;
-  lastFrostSafe?: string | null;
+  firstFrost: string | null;           // avg first fall frost (p50)
+  firstFrostPublished?: string | null; // almanac date (p70)
+  firstFrostSafe?: string | null;      // 90% years frost comes after this (p10)
+  firstFrostEarliest?: string | null;
+  firstFrostLatest?: string | null;
+  firstFrostRangeDays?: number | null;
+  lastFrost: string | null;            // avg last spring frost (p50)
+  lastFrostPublished?: string | null;  // almanac date (p30)
+  lastFrostSafe?: string | null;       // safe planting — 10% chance frost after (p90)
+  lastFrostEarliest?: string | null;
+  lastFrostLatest?: string | null;
+  lastFrostRangeDays?: number | null;
+  yearsAnalyzed?: number;
   // Other data
   summerHighAvgC: number;
   winterLowAvgC: number;
@@ -161,8 +171,18 @@ Return this exact JSON:
 
   if (frostData) {
     profile.firstFrost = frostData.firstFrostAvg;
+    profile.firstFrostPublished = frostData.firstFrostPublished;
+    profile.firstFrostSafe = frostData.firstFrostSafe;
+    profile.firstFrostEarliest = frostData.firstFrostEarliest;
+    profile.firstFrostLatest = frostData.firstFrostLatest;
+    profile.firstFrostRangeDays = frostData.firstFrostRangeDays;
     profile.lastFrost = frostData.lastFrostAvg;
+    profile.lastFrostPublished = frostData.lastFrostPublished;
     profile.lastFrostSafe = frostData.lastFrostSafe;
+    profile.lastFrostEarliest = frostData.lastFrostEarliest;
+    profile.lastFrostLatest = frostData.lastFrostLatest;
+    profile.lastFrostRangeDays = frostData.lastFrostRangeDays;
+    profile.yearsAnalyzed = frostData.yearsAnalyzed;
     profile.growingSeasonDays = frostData.growingSeasonDays;
     profile.frostFree = frostData.frostFree;
     profile.climateDataVerified = true;

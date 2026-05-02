@@ -8,7 +8,7 @@ import {
   getGetPlantQueryKey,
   getListPlantsQueryKey,
 } from "@workspace/api-client-react";
-import { useQueryClient } from "@tanstack/react-query";
+import { useQueryClient, useQuery } from "@tanstack/react-query";
 import { useToast } from "@/hooks/use-toast";
 import {
   ChevronLeft, Edit2, Leaf, Lock, Loader2, Sparkles,
@@ -337,9 +337,40 @@ export default function PlantProfile() {
     );
   }
 
-  const cp = me?.climateProfile as { lat?: number; lon?: number } | null;
+  const cp = me?.climateProfile as {
+    lat?: number; lon?: number;
+    city?: string; province?: string;
+    lastFrost?: string | null;
+    lastFrostPublished?: string | null;
+    lastFrostSafe?: string | null;
+    lastFrostEarliest?: string | null;
+    lastFrostLatest?: string | null;
+    firstFrost?: string | null;
+    firstFrostSafe?: string | null;
+    firstFrostEarliest?: string | null;
+    frostFree?: boolean;
+  } | null;
   const lat = cp?.lat;
   const lon = cp?.lon;
+
+  const { data: frostForecastData } = useQuery({
+    queryKey: ["frost-forecast"],
+    queryFn: async () => {
+      const res = await fetch("/api/climate/frost-forecast");
+      if (!res.ok) return null;
+      return res.json() as Promise<{ frost_forecast: {
+        has_frost_in_forecast: boolean;
+        has_light_frost_risk: boolean;
+        next_frost_date: string | null;
+        next_frost_min_temp: number | null;
+        days_until_next_frost: number | null;
+        safe_to_plant_now: boolean;
+      } }>;
+    },
+    enabled: !!lat && !!lon && !!schedule?.frost_sensitive,
+    staleTime: 1000 * 60 * 60 * 3,
+  });
+  const forecast = frostForecastData?.frost_forecast ?? null;
 
   const watering = schedule?.watering;
   const fertilizer = schedule?.fertilizer;
@@ -470,14 +501,112 @@ export default function PlantProfile() {
         />
       </div>
 
-      {/* Frost warning */}
-      {schedule?.frost_sensitive && schedule?.frost_action && (
-        <div className="mx-5 mb-4 px-4 py-3 rounded-[10px] border-l-[3px]" style={{ background: "#fdf0dc", borderLeftColor: "#d4922a", borderTop: "1px solid #f0d090", borderRight: "1px solid #f0d090", borderBottom: "1px solid #f0d090" }}>
-          <p className="font-sans text-[13px] leading-[1.6]" style={{ color: "#8a5e1a" }}>
-            <span className="font-medium">❄️ Frost alert:</span> {schedule.frost_action}
-          </p>
-        </div>
-      )}
+      {/* Frost banner — 4-state smart banner */}
+      {schedule?.frost_sensitive && !cp?.frostFree && (() => {
+        const locationName = cp?.city && cp?.province ? `${cp.city}, ${cp.province}` : "your area";
+
+        // Parse MM-DD date to a Date object for this year
+        const parseMmDd = (mmdd: string | null | undefined): Date | null => {
+          if (!mmdd) return null;
+          const [mm, dd] = mmdd.split("-").map(Number);
+          const d = new Date();
+          d.setMonth(mm - 1, dd);
+          d.setHours(0, 0, 0, 0);
+          return d;
+        };
+        const fmt = (mmdd: string | null | undefined) => {
+          if (!mmdd) return "";
+          const [mm, dd] = mmdd.split("-").map(Number);
+          return `${["Jan","Feb","Mar","Apr","May","Jun","Jul","Aug","Sep","Oct","Nov","Dec"][mm-1]} ${dd}`;
+        };
+
+        const today = new Date(); today.setHours(0, 0, 0, 0);
+        const safeDate = parseMmDd(cp?.lastFrostSafe);
+        const avgDate = parseMmDd(cp?.lastFrost);
+        const firstFallAvg = parseMmDd(cp?.firstFrost);
+
+        // STATE 1 — Red: frost in 14-day forecast (overrides everything)
+        if (forecast?.has_frost_in_forecast) {
+          const nextDate = forecast.next_frost_date ? fmt(forecast.next_frost_date.slice(5)) : "";
+          const minTemp = forecast.next_frost_min_temp != null ? `${forecast.next_frost_min_temp}°C` : "";
+          return (
+            <div className="mx-5 mb-4 px-4 py-3 rounded-[10px] border-l-[3px]" style={{ background: "#fde8e8", borderLeftColor: "#c0572a", borderTop: "1px solid #f4b8b8", borderRight: "1px solid #f4b8b8", borderBottom: "1px solid #f4b8b8" }}>
+              <p className="font-sans font-medium text-[13px] leading-[1.5]" style={{ color: "#8a1a1a" }}>🚨 Frost forecast — do not plant outdoors yet</p>
+              <p className="font-sans text-[11px] leading-[1.6] mt-1" style={{ color: "#8a1a1a" }}>
+                Frost predicted {nextDate}{minTemp ? ` (forecast low: ${minTemp})` : ""}.
+                {schedule.frost_action ? ` ${schedule.frost_action}` : " Protect tender plants or keep indoors."}
+              </p>
+            </div>
+          );
+        }
+
+        // STATE 2 — Amber: before safe planting date
+        if (safeDate && today < safeDate) {
+          const isRiskWindow = avgDate && today >= avgDate;
+          if (isRiskWindow) {
+            // Risk window: between avg and safe
+            return (
+              <div className="mx-5 mb-4 px-4 py-3 rounded-[10px] border-l-[3px]" style={{ background: "#fdf0dc", borderLeftColor: "#d4922a", borderTop: "1px solid #f0d090", borderRight: "1px solid #f0d090", borderBottom: "1px solid #f0d090" }}>
+                <p className="font-sans font-medium text-[13px] leading-[1.5]" style={{ color: "#8a5e1a" }}>⚠️ Planting risk window — frost still possible</p>
+                <p className="font-sans text-[11px] leading-[1.6] mt-1" style={{ color: "#8a5e1a" }}>
+                  {fmt(cp?.lastFrost)} is the average last frost in {locationName}, but frost has occurred as late as {fmt(cp?.lastFrostLatest)}.
+                  Safe planting date is {fmt(cp?.lastFrostSafe)} — check the 14-day forecast before planting outdoors.
+                </p>
+              </div>
+            );
+          }
+          // Before average date
+          return (
+            <div className="mx-5 mb-4 px-4 py-3 rounded-[10px] border-l-[3px]" style={{ background: "#fdf0dc", borderLeftColor: "#d4922a", borderTop: "1px solid #f0d090", borderRight: "1px solid #f0d090", borderBottom: "1px solid #f0d090" }}>
+              <p className="font-sans font-medium text-[13px] leading-[1.5]" style={{ color: "#8a5e1a" }}>❄️ Safe to plant after {fmt(cp?.lastFrostSafe)} — frost likely before then</p>
+              <p className="font-sans text-[11px] leading-[1.6] mt-1" style={{ color: "#8a5e1a" }}>
+                {locationName} average last frost: {fmt(cp?.lastFrost)}. In 9 out of 10 years, frost is done by {fmt(cp?.lastFrostSafe)}.
+                Always check the forecast before planting.
+              </p>
+            </div>
+          );
+        }
+
+        // Fall approach — within 3 weeks of average first fall frost
+        if (firstFallAvg) {
+          const daysToFall = Math.floor((firstFallAvg.getTime() - today.getTime()) / 86_400_000);
+          if (daysToFall >= 0 && daysToFall <= 21) {
+            return (
+              <div className="mx-5 mb-4 px-4 py-3 rounded-[10px] border-l-[3px]" style={{ background: "#fdf0dc", borderLeftColor: "#d4922a", borderTop: "1px solid #f0d090", borderRight: "1px solid #f0d090", borderBottom: "1px solid #f0d090" }}>
+                <p className="font-sans font-medium text-[13px] leading-[1.5]" style={{ color: "#8a5e1a" }}>❄️ Frost season approaching — protect tender plants by {fmt(cp?.firstFrostSafe)}</p>
+                <p className="font-sans text-[11px] leading-[1.6] mt-1" style={{ color: "#8a5e1a" }}>
+                  Average first frost in {locationName}: {fmt(cp?.firstFrost)}. In 9 out of 10 years, first frost comes after {fmt(cp?.firstFrostSafe)}
+                  {cp?.firstFrostEarliest ? ` — but it can arrive as early as ${fmt(cp.firstFrostEarliest)}` : ""}.
+                </p>
+              </div>
+            );
+          }
+        }
+
+        // STATE 4 — Green: after safe date + no frost in forecast
+        if (safeDate && today >= safeDate && forecast?.safe_to_plant_now !== false) {
+          return (
+            <div className="mx-5 mb-4 px-4 py-3 rounded-[10px] border-l-[3px]" style={{ background: "#e4ede5", borderLeftColor: "#7a9e7e", borderTop: "1px solid #c5d9c6", borderRight: "1px solid #c5d9c6", borderBottom: "1px solid #c5d9c6" }}>
+              <p className="font-sans font-medium text-[13px] leading-[1.5]" style={{ color: "#1a5c2e" }}>✓ Safe to plant in {locationName}</p>
+              <p className="font-sans text-[11px] leading-[1.6] mt-1" style={{ color: "#1a5c2e" }}>
+                Past your safe planting date ({fmt(cp?.lastFrostSafe)}) and no frost in the 14-day forecast.
+              </p>
+            </div>
+          );
+        }
+
+        // Fallback: original simple frost action note
+        if (schedule.frost_action) {
+          return (
+            <div className="mx-5 mb-4 px-4 py-3 rounded-[10px] border-l-[3px]" style={{ background: "#fdf0dc", borderLeftColor: "#d4922a", borderTop: "1px solid #f0d090", borderRight: "1px solid #f0d090", borderBottom: "1px solid #f0d090" }}>
+              <p className="font-sans text-[13px] leading-[1.6]" style={{ color: "#8a5e1a" }}>
+                <span className="font-medium">❄️ Frost sensitive:</span> {schedule.frost_action}
+              </p>
+            </div>
+          );
+        }
+        return null;
+      })()}
 
       {/* Harvest guidance */}
       {schedule?.harvest_guidance && (

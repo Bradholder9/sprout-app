@@ -8,6 +8,7 @@ import uploadRouter from "./upload";
 import waitlistRouter from "./waitlist";
 import shoppingRouter from "./shopping";
 import gardenZonesRouter from "./gardenZones";
+import climateRouter from "./climate";
 
 const router: IRouter = Router();
 
@@ -20,5 +21,6 @@ router.use(uploadRouter);
 router.use(waitlistRouter);
 router.use(shoppingRouter);
 router.use(gardenZonesRouter);
+router.use(climateRouter);
 
 export default router;

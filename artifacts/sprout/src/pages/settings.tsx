@@ -168,14 +168,26 @@ export default function Settings() {
     zone?: string;
     growingSeasonDays?: number;
     lastFrost?: string | null;
+    lastFrostPublished?: string | null;
     lastFrostSafe?: string | null;
+    lastFrostEarliest?: string | null;
+    lastFrostLatest?: string | null;
+    lastFrostRangeDays?: number | null;
     firstFrost?: string | null;
+    firstFrostPublished?: string | null;
+    firstFrostSafe?: string | null;
+    firstFrostEarliest?: string | null;
+    firstFrostLatest?: string | null;
+    firstFrostRangeDays?: number | null;
+    yearsAnalyzed?: number;
     climateDescription?: string;
     climateDataVerified?: boolean;
     frostFree?: boolean;
     zoneDataVerified?: boolean;
     zoneSource?: string;
     country?: string;
+    city?: string;
+    province?: string;
   } | null;
 
   const locationLabel = me?.locationDisplay
@@ -228,28 +240,66 @@ export default function Settings() {
                   {cp.frostFree ? (
                     <p className="font-sans text-[13px] text-sage mt-1">Frost-free growing zone 🌴</p>
                   ) : (
-                    <div className="mt-1">
-                      <div className="grid grid-cols-2 gap-x-4 gap-y-3">
-                        <div>
-                          <p className="font-sans text-[10px] text-sage uppercase tracking-wide">Last Frost (Avg)</p>
-                          <p className="font-sans font-medium text-[16px] text-forest mt-0.5">{fmtDate(cp.lastFrost)}</p>
+                    <div className="mt-2 flex flex-col gap-3">
+
+                      {/* Spring frost 3-column grid */}
+                      <div className="rounded-xl p-3" style={{ background: "#eef2f0", border: "1px solid #d0dcd2" }}>
+                        <p className="font-sans font-medium text-[10px] text-sage uppercase tracking-wider mb-2">❄️ Spring frost (last freezing date)</p>
+                        <div className="grid grid-cols-3 gap-2">
+                          {[
+                            { label: "Almanac", risk: "30% risk", date: cp.lastFrostPublished },
+                            { label: "Average", risk: "50% risk", date: cp.lastFrost },
+                            { label: "Safe to plant", risk: "10% risk", date: cp.lastFrostSafe },
+                          ].map(({ label, risk, date }) => (
+                            <div key={label} className="flex flex-col items-center text-center">
+                              <p className="font-serif font-medium text-[17px] text-forest leading-none">{fmtDate(date)}</p>
+                              <p className="font-sans font-medium text-[9px] text-sage mt-0.5">{label}</p>
+                              <p className="font-sans text-[9px] text-sage opacity-70">{risk}</p>
+                            </div>
+                          ))}
                         </div>
-                        <div>
-                          <p className="font-sans text-[10px] text-sage uppercase tracking-wide">Safe to Plant</p>
-                          <p className="font-sans font-medium text-[16px] text-forest mt-0.5">{fmtDate(cp.lastFrostSafe)}</p>
+                        {cp.lastFrostEarliest && cp.lastFrostLatest && (
+                          <p className="font-sans text-[10px] text-sage mt-2 text-center opacity-80">
+                            30-year range: {fmtDate(cp.lastFrostEarliest)} – {fmtDate(cp.lastFrostLatest)}
+                            {cp.lastFrostRangeDays ? ` (${cp.lastFrostRangeDays}-day spread)` : ""}
+                          </p>
+                        )}
+                      </div>
+
+                      {/* Fall frost */}
+                      <div className="rounded-xl p-3" style={{ background: "#eef2f0", border: "1px solid #d0dcd2" }}>
+                        <p className="font-sans font-medium text-[10px] text-sage uppercase tracking-wider mb-2">🍂 Fall frost (first freezing date)</p>
+                        <div className="grid grid-cols-3 gap-2">
+                          {[
+                            { label: "Protect by", risk: "90% confident", date: cp.firstFrostSafe },
+                            { label: "Average", risk: "50% risk", date: cp.firstFrost },
+                            { label: "Almanac", risk: "70% risk", date: cp.firstFrostPublished },
+                          ].map(({ label, risk, date }) => (
+                            <div key={label} className="flex flex-col items-center text-center">
+                              <p className="font-serif font-medium text-[17px] text-forest leading-none">{fmtDate(date)}</p>
+                              <p className="font-sans font-medium text-[9px] text-sage mt-0.5">{label}</p>
+                              <p className="font-sans text-[9px] text-sage opacity-70">{risk}</p>
+                            </div>
+                          ))}
                         </div>
+                        {cp.firstFrostEarliest && cp.firstFrostLatest && (
+                          <p className="font-sans text-[10px] text-sage mt-2 text-center opacity-80">
+                            30-year range: {fmtDate(cp.firstFrostEarliest)} – {fmtDate(cp.firstFrostLatest)}
+                            {cp.firstFrostRangeDays ? ` (${cp.firstFrostRangeDays}-day spread)` : ""}
+                          </p>
+                        )}
                       </div>
-                      <div className="mt-3">
-                        <p className="font-sans text-[10px] text-sage uppercase tracking-wide">First Fall Frost</p>
-                        <p className="font-sans font-medium text-[16px] text-forest mt-0.5">{fmtDate(cp.firstFrost)}</p>
-                      </div>
+
                     </div>
                   )}
                   {cp.climateDescription && (
                     <p className="font-sans text-[13px] text-sage italic leading-relaxed mt-2">{cp.climateDescription}</p>
                   )}
                   {cp.climateDataVerified ? (
-                    <p className="font-sans text-[11px] text-sage mt-1">Frost dates from ERA5 climate data (1991–2020)</p>
+                    <p className="font-sans text-[10px] text-sage mt-1 leading-relaxed italic">
+                      Based on {cp.yearsAnalyzed ?? 30} years of ERA5 temperature data (1991–2020) at your exact coordinates.
+                      Frost is still possible after the safe date — always check the current forecast.
+                    </p>
                   ) : (
                     <p className="font-sans text-[11px] mt-1 text-amber">⚠ Frost dates are estimates — verify locally</p>
                   )}
