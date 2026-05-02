@@ -272,9 +272,23 @@ export default function PlantProfile() {
   const { mutate: deletePlant } = useDeletePlant();
   const { mutate: generateSchedule, isPending: generating } = useGenerateSchedule();
 
-  const isPremium = me?.isPremium ?? false;
-  const schedule = plant?.schedule as ScheduleData | null | undefined;
-  const hasSchedule = !!schedule;
+  const { data: frostForecastData } = useQuery({
+    queryKey: ["frost-forecast"],
+    queryFn: async () => {
+      const res = await fetch("/api/climate/frost-forecast");
+      if (!res.ok) return null;
+      return res.json() as Promise<{ frost_forecast: {
+        has_frost_in_forecast: boolean;
+        has_light_frost_risk: boolean;
+        next_frost_date: string | null;
+        next_frost_min_temp: number | null;
+        days_until_next_frost: number | null;
+        safe_to_plant_now: boolean;
+      } }>;
+    },
+    enabled: !!(me?.climateProfile as { lat?: number } | null)?.lat && !!(plant?.schedule as ScheduleData | null | undefined)?.frost_sensitive,
+    staleTime: 1000 * 60 * 60 * 3,
+  });
 
   useEffect(() => {
     if (plant && !plant.schedule && !generating) {
@@ -337,6 +351,10 @@ export default function PlantProfile() {
     );
   }
 
+  const isPremium = me?.isPremium ?? false;
+  const schedule = plant.schedule as ScheduleData | null | undefined;
+  const hasSchedule = !!schedule;
+
   const cp = me?.climateProfile as {
     lat?: number; lon?: number;
     city?: string; province?: string;
@@ -353,23 +371,6 @@ export default function PlantProfile() {
   const lat = cp?.lat;
   const lon = cp?.lon;
 
-  const { data: frostForecastData } = useQuery({
-    queryKey: ["frost-forecast"],
-    queryFn: async () => {
-      const res = await fetch("/api/climate/frost-forecast");
-      if (!res.ok) return null;
-      return res.json() as Promise<{ frost_forecast: {
-        has_frost_in_forecast: boolean;
-        has_light_frost_risk: boolean;
-        next_frost_date: string | null;
-        next_frost_min_temp: number | null;
-        days_until_next_frost: number | null;
-        safe_to_plant_now: boolean;
-      } }>;
-    },
-    enabled: !!lat && !!lon && !!schedule?.frost_sensitive,
-    staleTime: 1000 * 60 * 60 * 3,
-  });
   const forecast = frostForecastData?.frost_forecast ?? null;
 
   const watering = schedule?.watering;
