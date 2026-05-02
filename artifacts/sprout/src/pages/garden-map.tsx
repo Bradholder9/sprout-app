@@ -97,6 +97,160 @@ function taskIcon(type: string) {
   return "📅";
 }
 
+// ── Facing Compass ────────────────────────────────────────────────────────────
+
+function FacingCompass({ value, onChange }: { value: string; onChange: (dir: string) => void }) {
+  const [heading, setHeading] = useState<number | null>(null);
+  const [active, setActive]   = useState(false);
+  const [error, setError]     = useState("");
+  const listenerRef = useRef<((e: DeviceOrientationEvent) => void) | null>(null);
+
+  useEffect(() => {
+    return () => {
+      if (listenerRef.current) window.removeEventListener("deviceorientation", listenerRef.current);
+    };
+  }, []);
+
+  const activate = useCallback(async () => {
+    try {
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any
+      const DOE = DeviceOrientationEvent as unknown as { requestPermission?: () => Promise<string> };
+      if (typeof DOE.requestPermission === "function") {
+        const perm = await DOE.requestPermission();
+        if (perm !== "granted") { setError("Allow compass in Settings → Safari."); return; }
+      }
+    } catch { setError("Compass not available on this device."); return; }
+
+    const handler = (e: DeviceOrientationEvent) => {
+      const h = (e as DeviceOrientationEvent & { webkitCompassHeading?: number }).webkitCompassHeading
+        ?? (e.alpha != null ? (360 - e.alpha) % 360 : null);
+      if (h != null) setHeading(Math.round(h));
+    };
+    listenerRef.current = handler;
+    window.addEventListener("deviceorientation", handler);
+    setActive(true);
+  }, []);
+
+  const facing: string | null = heading == null ? null
+    : heading >= 315 || heading < 45  ? "north"
+    : heading < 135                   ? "east"
+    : heading < 225                   ? "south"
+    : "west";
+
+  const dialRot = heading ?? 0;
+  const LABEL: Record<string, string> = { north:"North", south:"South", east:"East", west:"West", mixed:"Mixed" };
+
+  return (
+    <div className="mb-5">
+      <div className="flex flex-col items-center mb-4">
+
+        {/* Compass rose */}
+        <div className="relative w-32 h-32">
+
+          {/* Rotating dial */}
+          <div className="absolute inset-0 rounded-full" style={{
+            transform: `rotate(${-dialRot}deg)`,
+            transition: active ? "transform 0.15s ease-out" : "none",
+          }}>
+            <svg viewBox="0 0 100 100" className="w-full h-full">
+              <circle cx="50" cy="50" r="47" fill="#f4ede0" stroke="#e0d8cc" strokeWidth="2" />
+              {/* Cardinal ticks */}
+              {[0,45,90,135,180,225,270,315].map(a => (
+                <line key={a}
+                  x1={50 + 38 * Math.sin(a * Math.PI/180)} y1={50 - 38 * Math.cos(a * Math.PI/180)}
+                  x2={50 + 45 * Math.sin(a * Math.PI/180)} y2={50 - 45 * Math.cos(a * Math.PI/180)}
+                  stroke={a % 90 === 0 ? "#1a3a2a" : "#d0c8bc"} strokeWidth={a % 90 === 0 ? 2 : 1}
+                />
+              ))}
+              {/* N/S/E/W labels */}
+              <text x="50" y="17" textAnchor="middle" fontSize="13" fontWeight="bold" fill="#c0572a">N</text>
+              <text x="85" y="54" textAnchor="middle" fontSize="11" fill="#1a3a2a">E</text>
+              <text x="50" y="88" textAnchor="middle" fontSize="11" fill="#1a3a2a">S</text>
+              <text x="15" y="54" textAnchor="middle" fontSize="11" fill="#1a3a2a">W</text>
+            </svg>
+          </div>
+
+          {/* Fixed needle — always points up (toward where you're facing) */}
+          {active && (
+            <svg viewBox="0 0 100 100" className="absolute inset-0 w-full h-full" style={{ pointerEvents:"none" }}>
+              <polygon points="50,22 46,50 54,50" fill="#c0572a" opacity="0.92" />
+              <polygon points="50,78 46,50 54,50" fill="#7a9e7e" opacity="0.75" />
+              <circle cx="50" cy="50" r="5" fill="#1a3a2a" />
+              <circle cx="50" cy="50" r="2.5" fill="#f4ede0" />
+            </svg>
+          )}
+
+          {/* Tap-to-activate overlay */}
+          {!active && (
+            <button onClick={activate} className="absolute inset-0 flex flex-col items-center justify-center rounded-full gap-0.5"
+              style={{ background:"rgba(244,237,224,0.88)" }}>
+              <span className="text-[30px]">🧭</span>
+              <span className="font-sans text-[9px] text-sage">Tap to use</span>
+            </button>
+          )}
+        </div>
+
+        {/* Direction readout */}
+        {active && facing ? (
+          <div className="mt-2 text-center">
+            <p className="font-sans text-[11px] text-sage">Your garden faces</p>
+            <p className="font-serif font-semibold text-[20px] text-forest capitalize">{LABEL[facing]}</p>
+          </div>
+        ) : active ? (
+          <p className="mt-2 font-sans text-[11px] text-sage">Calibrating…</p>
+        ) : (
+          <p className="mt-2 font-sans text-[11px] text-sage text-center leading-snug">
+            Point your phone toward<br />the open side of your garden
+          </p>
+        )}
+
+        {error && <p className="font-sans text-[10px] text-terracotta mt-1 text-center">{error}</p>}
+
+        {/* Auto-select button */}
+        {active && facing && (
+          <button onClick={() => onChange(facing)}
+            className="mt-2.5 px-5 py-1.5 rounded-full font-sans text-[13px] font-semibold text-cream"
+            style={{ background: value === facing ? "#c0572a" : "#1a3a2a" }}>
+            {value === facing ? `✓ ${LABEL[facing]} selected` : `Set as ${LABEL[facing]} →`}
+          </button>
+        )}
+      </div>
+
+      {/* Divider */}
+      <div className="flex items-center gap-2 mb-3">
+        <div className="flex-1 h-px bg-[#e0d8cc]" />
+        <p className="font-sans text-[10px] text-sage">or choose manually</p>
+        <div className="flex-1 h-px bg-[#e0d8cc]" />
+      </div>
+    </div>
+  );
+}
+
+// ── Facing Sub-Menu (used inside ZoneMenuSheet) ───────────────────────────────
+
+function FacingSubMenu({ initial, onSave }: { initial: string; onSave: (dir: string) => void }) {
+  const [localFacing, setLocalFacing] = useState(initial);
+  return (
+    <div>
+      <FacingCompass
+        value={localFacing}
+        onChange={dir => { setLocalFacing(dir); onSave(dir); }}
+      />
+      <div className="flex flex-wrap gap-2">
+        {FACING_OPTIONS.map(o => (
+          <button key={o.value} onClick={() => onSave(o.value)}
+            className="px-4 py-2 rounded-full font-sans font-medium text-[12px]"
+            style={localFacing === o.value
+              ? { background:"#1a3a2a", color:"#f5f0e8" }
+              : { background:"#f5f0e8", border:"1px solid #e0d8cc", color:"#8aab8c" }}>
+            {o.label}
+          </button>
+        ))}
+      </div>
+    </div>
+  );
+}
+
 // ── Zone Wizard ───────────────────────────────────────────────────────────────
 
 function ZoneWizard({ onComplete, onCancel }: {
@@ -211,6 +365,7 @@ function ZoneWizard({ onComplete, onCancel }: {
               Which direction does {name} face?
             </p>
             <p className="font-sans text-[13px] text-sage mb-5">Helps us give better planting advice</p>
+            <FacingCompass value={facing} onChange={setFacing} />
             <div className="flex flex-wrap gap-2 mb-8">
               {FACING_OPTIONS.map(o => (
                 <button
@@ -297,17 +452,10 @@ function ZoneMenuSheet({ zone, onClose, onRename, onChangeType, onChangeFacing, 
         )}
 
         {subMenu === "facing" && (
-          <div className="flex flex-wrap gap-2">
-            {FACING_OPTIONS.map(o => (
-              <button key={o.value} onClick={() => { onChangeFacing(o.value); onClose(); }}
-                className="px-4 py-2 rounded-full font-sans font-medium text-[12px]"
-                style={zone.facingDirection === o.value
-                  ? { background:"#1a3a2a", color:"#f5f0e8" }
-                  : { background:"#f5f0e8", border:"1px solid #e0d8cc", color:"#8aab8c" }}>
-                {o.label}
-              </button>
-            ))}
-          </div>
+          <FacingSubMenu
+            initial={zone.facingDirection ?? "mixed"}
+            onSave={dir => { onChangeFacing(dir); onClose(); }}
+          />
         )}
       </div>
     </div>
