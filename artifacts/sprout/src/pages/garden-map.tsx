@@ -556,7 +556,13 @@ function SketchCanvas({
   const saveTimer   = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
 
   const positions = zone.positions as ZonePosition[];
-  const placedPlantIds = new Set(positions.map(p => p.plantId));
+  const seenSketch = new Set<number>();
+  const dedupedPositions = positions.filter(pos => {
+    if (seenSketch.has(pos.plantId)) return false;
+    seenSketch.add(pos.plantId);
+    return true;
+  });
+  const placedPlantIds = new Set(dedupedPositions.map(p => p.plantId));
   const canvasH = 400;
 
   const seasonBg = getSeasonalBg();
@@ -715,6 +721,8 @@ function SketchCanvas({
           setTimeout(() => setBouncing(false), 600 + allPlants.length * 60);
           setTrayMapped(true);
         }
+      } else if (placedPlantIds.has(gs.plant.id)) {
+        onRemovePlant(gs.plant.id);
       }
     }
     setGhostPlant(null);
@@ -799,7 +807,7 @@ function SketchCanvas({
         })}
 
         {/* Plant dots on canvas */}
-        {positions.map((pos, idx) => {
+        {dedupedPositions.map((pos, idx) => {
           const plant = allPlants.find(p => p.id === pos.plantId);
           const health = plant ? getHealth(plant) : "green";
           const showRemove = pendingRemoveId === pos.plantId && editMode;
@@ -873,10 +881,8 @@ function SketchCanvas({
           </div>
         ) : (
           <div className="flex flex-col">
-            <p className="font-sans text-[10px] text-sage px-3 pt-2 pb-1">
-              {placedPlantIds.size >= allPlants.length
-                ? "Hold & drag to move · tap ＋ to add another spot"
-                : "Hold & drag a plant onto the map to place it"}
+            <p className="font-sans text-[11px] text-sage px-3 pt-2 pb-1">
+              Hold & drag to place · Drag back to remove
             </p>
             <div className="flex items-center gap-3 px-3 pb-3 overflow-x-auto scrollbar-hide" style={{ minHeight: 80 }}>
               {allPlants.map(plant => {
@@ -889,22 +895,14 @@ function SketchCanvas({
                     onPointerUp={onTrayPointerUp}
                     onPointerCancel={() => { ghostStart.current = null; setGhostPlant(null); }}
                   >
-                    <div className="relative w-11 h-11 rounded-full overflow-hidden border-2 border-white" style={{ boxShadow:"0 1px 4px rgba(0,0,0,0.15)", opacity: isPlaced ? 0.55 : 1 }}>
+                    <div className="relative w-11 h-11 rounded-full overflow-hidden border-2 border-white" style={{ boxShadow:"0 1px 4px rgba(0,0,0,0.15)", opacity: isPlaced ? 0.7 : 1 }}>
                       {plant.displayPhotoUrl
                         ? <img src={plant.displayPhotoUrl} alt="" className="w-full h-full object-cover" draggable={false} />
                         : <div className="w-full h-full bg-[#e4ede5] flex items-center justify-center text-[20px]">🌿</div>}
                       {isPlaced && (
-                        <>
-                          <div className="absolute bottom-0 right-0 w-4 h-4 bg-[#4caf50] rounded-full flex items-center justify-center border border-white">
-                            <Check size={8} className="text-white" />
-                          </div>
-                          <button
-                            className="absolute top-0 right-0 w-[18px] h-[18px] bg-terracotta rounded-full flex items-center justify-center border border-white z-10"
-                            onPointerDown={e => { e.stopPropagation(); onDuplicatePlant?.(plant); }}
-                          >
-                            <Plus size={9} className="text-white" />
-                          </button>
-                        </>
+                        <div className="absolute bottom-0 right-0 w-4 h-4 bg-[#4caf50] rounded-full flex items-center justify-center border border-white">
+                          <Check size={8} className="text-white" />
+                        </div>
                       )}
                     </div>
                     <span className="font-sans text-[9px] text-sage text-center" style={{ maxWidth:48, overflow:"hidden", textOverflow:"ellipsis", whiteSpace:"nowrap" }}>
@@ -972,7 +970,13 @@ function PhotoCanvas({
   const { mutate: uploadPhoto } = useUploadPlantPhoto();
 
   const positions     = zone.positions as ZonePosition[];
-  const placedPlantIds = new Set(positions.map(p => p.plantId));
+  const seenPhoto = new Set<number>();
+  const dedupedPositions = positions.filter(pos => {
+    if (seenPhoto.has(pos.plantId)) return false;
+    seenPhoto.add(pos.plantId);
+    return true;
+  });
+  const placedPlantIds = new Set(dedupedPositions.map(p => p.plantId));
 
   const pct = (px: number, dim: number) => (px / dim) * 100;
 
@@ -1052,6 +1056,8 @@ function PhotoCanvas({
           setBouncing(true); setTimeout(() => setBouncing(false), 600 + allPlants.length * 60);
           setTrayMapped(true);
         }
+      } else if (placedPlantIds.has(gs.plant.id)) {
+        onRemovePlant(gs.plant.id);
       }
     }
     setGhostPlant(null);
@@ -1156,7 +1162,7 @@ function PhotoCanvas({
         )}
 
         {/* Plant dots */}
-        {positions.map((pos, idx) => {
+        {dedupedPositions.map((pos, idx) => {
           const plant  = allPlants.find(p => p.id === pos.plantId);
           const health = plant ? getHealth(plant) : "green";
           const showRemove = pendingRemoveId === pos.plantId && editMode;
@@ -1196,10 +1202,8 @@ function PhotoCanvas({
           </div>
         ) : (
           <div className="flex flex-col">
-            <p className="font-sans text-[10px] text-sage px-3 pt-2 pb-1">
-              {placedPlantIds.size >= allPlants.length
-                ? "Hold & drag to move · tap ＋ to add another spot"
-                : "Hold & drag a plant onto the photo to place it"}
+            <p className="font-sans text-[11px] text-sage px-3 pt-2 pb-1">
+              Hold & drag to place · Drag back to remove
             </p>
             <div className="flex items-center gap-3 px-3 pb-3 overflow-x-auto scrollbar-hide" style={{ minHeight: 80 }}>
               {(allPlants as Plant[]).map(plant => {
@@ -1211,20 +1215,12 @@ function PhotoCanvas({
                     onPointerUp={onTrayPointerUp}
                     onPointerCancel={() => { ghostStart.current = null; setGhostPlant(null); }}
                   >
-                    <div className="relative w-11 h-11 rounded-full overflow-hidden border-2 border-white" style={{ boxShadow:"0 1px 4px rgba(0,0,0,0.15)", opacity: isPlaced ? 0.55 : 1 }}>
+                    <div className="relative w-11 h-11 rounded-full overflow-hidden border-2 border-white" style={{ boxShadow:"0 1px 4px rgba(0,0,0,0.15)", opacity: isPlaced ? 0.7 : 1 }}>
                       {plant.displayPhotoUrl ? <img src={plant.displayPhotoUrl} alt="" className="w-full h-full object-cover" draggable={false} /> : <div className="w-full h-full bg-[#e4ede5] flex items-center justify-center text-[20px]">🌿</div>}
                       {isPlaced && (
-                        <>
-                          <div className="absolute bottom-0 right-0 w-4 h-4 bg-[#4caf50] rounded-full flex items-center justify-center border border-white">
-                            <Check size={8} className="text-white" />
-                          </div>
-                          <button
-                            className="absolute top-0 right-0 w-[18px] h-[18px] bg-terracotta rounded-full flex items-center justify-center border border-white z-10"
-                            onPointerDown={e => { e.stopPropagation(); onDuplicatePlant?.(plant); }}
-                          >
-                            <Plus size={9} className="text-white" />
-                          </button>
-                        </>
+                        <div className="absolute bottom-0 right-0 w-4 h-4 bg-[#4caf50] rounded-full flex items-center justify-center border border-white">
+                          <Check size={8} className="text-white" />
+                        </div>
                       )}
                     </div>
                     <span className="font-sans text-[9px] text-sage text-center" style={{ maxWidth:48, overflow:"hidden", textOverflow:"ellipsis", whiteSpace:"nowrap" }}>

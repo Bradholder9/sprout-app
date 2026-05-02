@@ -1,0 +1,249 @@
+# Replit Fix Prompt — Plant Placement Behaviour (Clarification)
+
+## This replaces the previous duplicate fix prompt. Use this version instead.
+
+-----
+
+## The correct mental model for plant placement
+
+Think of the plant tray like a garden centre trolley. Bailey has bought
+one Creeping Thyme plant. It sits in her trolley once. She picks it up
+and places it in her garden bed — it’s now on the map. If she picks it
+up again and moves it, it moves. It doesn’t multiply.
+
+If Bailey bought TWO Creeping Thyme plants, she added the plant twice
+through the “+ Add plant” flow. Now her trolley has two entries:
+“Creeping Thyme” and “Creeping Thyme 2”. Each can be placed independently
+at different spots in the garden.
+
+**One plant record = one tray thumbnail = one position on the canvas.**
+**Drag to place. Drag again to move. Never duplicates.**
+
+-----
+
+## PART 1 — Fix the database
+
+### Step 1A — Clean existing duplicate positions
+
+Run this SQL to remove any duplicates currently in the database:
+
+```sql
+-- Remove duplicate positions, keeping only the most recent per plant+zone
+DELETE FROM plant_positions
+WHERE id NOT IN (
+  SELECT MAX(id)
+  FROM plant_positions
+  GROUP BY plant_id, zone_id
+);
+```
+
+### Step 1B — Add a UNIQUE constraint to prevent future duplicates
+
+```sql
+CREATE UNIQUE INDEX IF NOT EXISTS idx_plant_zone_unique
+ON plant_positions(plant_id, zone_id);
+```
+
+This makes it physically impossible for the database to store two positions
+for the same plant in the same zone. The app layer never needs to check —
+the database enforces it automatically.
+
+-----
+
+## PART 2 — Fix the placement route
+
+Find the route that handles placing or moving a plant on the canvas.
+Replace any INSERT with INSERT OR REPLACE:
+
+```javascript
+// When Bailey drags a plant icon onto the canvas:
+await db.run(
+  `INSERT OR REPLACE INTO plant_positions
+   (plant_id, zone_id, x_percent, y_percent, placed_at)
+   VALUES (?, ?, ?, ?, datetime('now'))`,
+  [plantId, zoneId, xPercent, yPercent]
+);
+```
+
+INSERT OR REPLACE works as follows:
+
+- If no row exists for this plant_id + zone_id → inserts a new position
+- If a row already exists → replaces it with the new x/y coordinates
+
+Result: dragging a plant that’s already on the canvas moves it.
+Dragging it from the tray for the first time places it.
+No duplicates ever possible.
+
+-----
+
+## PART 3 — Fix the plant tray
+
+The tray shows one thumbnail per plant record in the plants table.
+Each plant record has exactly one tray entry, regardless of whether
+it’s been placed on the canvas or not.
+
+```javascript
+// Query for plant tray — one row per plant, never duplicated:
+const trayPlants = await db.all(
+  `SELECT
+     p.id,
+     p.common_name,
+     p.nickname,
+     p.display_photo_url,
+     pp.id AS position_id
+   FROM plants p
+   LEFT JOIN plant_positions pp
+     ON pp.plant_id = p.id AND pp.zone_id = ?
+   WHERE p.user_id = ?
+   ORDER BY p.nickname ASC`,
+  [zoneId, userId]
+);
+```
+
+### Tray visual states
+
+**Plant not yet placed on this zone** (position_id is null):
+
+- Full opacity circle thumbnail
+- No overlay
+- Long-press to drag onto canvas places it
+
+**Plant already placed on this zone** (position_id is not null):
+
+- Same circle thumbnail, slightly reduced opacity (0.7)
+- Small green checkmark overlay bottom-right of circle
+- Long-press to drag lifts the existing icon from the canvas
+  and allows repositioning — it does not create a second icon
+- When released over the canvas, the position updates
+- When released outside the canvas (dropped back on tray area),
+  the plant is REMOVED from the canvas (position deleted)
+
+### Tray instruction text
+
+“Hold & drag to place · Drag back to remove”
+DM Sans 400 11px sage, shown above the tray row.
+
+-----
+
+## PART 4 — Fix canvas rendering
+
+When loading the canvas, query plant_positions and deduplicate in code
+as a safety net before rendering, even though the database constraint
+should prevent duplicates:
+
+```javascript
+async function getZonePlantPositions(zoneId) {
+  const positions = await db.all(
+    `SELECT pp.*, p.nickname, p.display_photo_url, p.common_name
+     FROM plant_positions pp
+     JOIN plants p ON pp.plant_id = p.id
+     WHERE pp.zone_id = ?
+     ORDER BY pp.placed_at DESC`,
+    [zoneId]
+  );
+
+  // Deduplicate as safety net — one position per plant_id
+  const seen = new Set();
+  return positions.filter(pos => {
+    if (seen.has(pos.plant_id)) return false;
+    seen.add(pos.plant_id);
+    return true;
+  });
+}
+```
+
+Each position renders as one icon on the canvas:
+
+- 44px circle, display_photo_url as image
+- 2.5px white border
+- Health status dot top-right (red/amber/green)
+- Plant nickname label below on dark pill
+
+-----
+
+## PART 5 — Fix task timing (separate but related issue)
+
+### Tasks must start from today, not from added_at
+
+Find the task generation function. Change the start date:
+
+```javascript
+// WRONG:
+const startDate = new Date(plant.added_at);
+
+// CORRECT:
+const startDate = new Date();
+startDate.setHours(0, 0, 0, 0); // start of today
+```
+
+### Delete and regenerate all existing tasks
+
+```sql
+-- Clear all incomplete tasks
+DELETE FROM tasks WHERE completed = 0;
+```
+
+Then add and visit this one-time route to regenerate correctly:
+
+```javascript
+router.get('/admin/regenerate-tasks', async (req, res) => {
+  const plants = await db.all('SELECT * FROM plants');
+  let count = 0;
+  for (const plant of plants) {
+    const user = await db.get(
+      'SELECT climate_profile FROM users WHERE id = ?',
+      [plant.user_id]
+    );
+    if (!user?.climate_profile || !plant.schedule) continue;
+    const climate = JSON.parse(user.climate_profile);
+    const schedule = JSON.parse(plant.schedule);
+    await generateTasksForPlant(plant.id, plant.user_id, schedule, climate);
+    count++;
+  }
+  res.json({ success: true, plants_processed: count });
+});
+```
+
+Visit /api/admin/regenerate-tasks once in the browser.
+Confirm it returns { success: true }.
+Then remove this route entirely.
+
+### Home screen task limit
+
+```javascript
+// Home screen shows maximum 3 tasks, overdue + today only:
+const todayTasks = await db.all(
+  `SELECT t.*, p.nickname, p.display_photo_url
+   FROM tasks t
+   JOIN plants p ON t.plant_id = p.id
+   WHERE t.user_id = ?
+     AND t.completed = 0
+     AND date(t.due_date) <= date('now')
+   ORDER BY date(t.due_date) ASC,
+     CASE t.task_type
+       WHEN 'protect' THEN 1 WHEN 'prune' THEN 2
+       WHEN 'fertilizing' THEN 3 WHEN 'watering' THEN 4
+       ELSE 5 END ASC
+   LIMIT 3`,
+  [userId]
+);
+```
+
+Show “+ [N] more tasks” below if total overdue+today count exceeds 3.
+
+-----
+
+## VERIFICATION
+
+- [ ] SQL cleanup ran — zero duplicate rows in plant_positions
+- [ ] UNIQUE index created on plant_positions(plant_id, zone_id)
+- [ ] Each plant appears exactly once in the tray
+- [ ] Placed plants show green checkmark + reduced opacity in tray
+- [ ] Dragging a placed plant from tray lifts it from canvas for repositioning
+- [ ] Releasing over canvas = moves to new position (one icon)
+- [ ] Releasing over tray area = removes from canvas
+- [ ] Canvas shows each plant instance exactly once
+- [ ] /admin/regenerate-tasks called and confirmed success
+- [ ] No tasks with due dates in the past (for newly created accounts)
+- [ ] Home screen shows maximum 3 tasks
+- [ ] Tray instruction text shows “Hold & drag to place · Drag back to remove”
