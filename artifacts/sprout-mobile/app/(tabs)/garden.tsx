@@ -25,17 +25,18 @@ function PlantCard({ plant }: { plant: Plant }) {
   const displayName = plant.nickname ?? plant.commonName;
   const subName = plant.nickname ? plant.commonName : plant.scientificName;
 
-  const nextTask = plant.nextWateringDate
+  const nextTask = plant.nextTask?.dueDate
     ? (() => {
-        const d = new Date(plant.nextWateringDate);
+        const d = new Date(plant.nextTask!.dueDate + "T12:00:00");
         const today = new Date();
         today.setHours(0, 0, 0, 0);
         d.setHours(0, 0, 0, 0);
         const diff = Math.round((d.getTime() - today.getTime()) / 86400000);
-        if (diff < 0) return { label: "Overdue", urgent: true };
-        if (diff === 0) return { label: "Water today", urgent: true };
-        if (diff === 1) return { label: "Water tomorrow", urgent: false };
-        return { label: `Water in ${diff}d`, urgent: false };
+        const label = plant.nextTask!.taskType.charAt(0).toUpperCase() + plant.nextTask!.taskType.slice(1);
+        if (diff < 0) return { label: `${label} overdue`, urgent: true };
+        if (diff === 0) return { label: `${label} today`, urgent: true };
+        if (diff === 1) return { label: `${label} tomorrow`, urgent: false };
+        return { label: `${label} in ${diff}d`, urgent: false };
       })()
     : null;
 
@@ -51,9 +52,9 @@ function PlantCard({ plant }: { plant: Plant }) {
       ]}
       onPress={() => router.push(`/plant/${plant.id}`)}
     >
-      {plant.photoUrl ? (
+      {plant.displayPhotoUrl ? (
         <Image
-          source={{ uri: plant.photoUrl }}
+          source={{ uri: plant.displayPhotoUrl }}
           style={styles.plantPhoto}
           contentFit="cover"
         />

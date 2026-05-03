@@ -15,7 +15,7 @@ import { GestureHandlerRootView } from "react-native-gesture-handler";
 import { KeyboardProvider } from "react-native-keyboard-controller";
 import { SafeAreaProvider } from "react-native-safe-area-context";
 
-import { setAuthTokenGetter, setBaseUrl } from "@workspace/api-client-react";
+import { setAuthTokenGetter, setBaseUrl, useGetMe } from "@workspace/api-client-react";
 import { ErrorBoundary } from "@/components/ErrorBoundary";
 
 setBaseUrl(`https://${process.env.EXPO_PUBLIC_DOMAIN}`);
@@ -40,6 +40,15 @@ function AuthTokenSetup() {
   return null;
 }
 
+function OnboardingGuard() {
+  const { data: me, isLoading } = useGetMe();
+  if (isLoading) return null;
+  if (me && !me.climateProfile) {
+    return <Redirect href="/onboarding" />;
+  }
+  return null;
+}
+
 function RootLayoutNav() {
   const { isSignedIn, isLoaded } = useAuth();
 
@@ -48,10 +57,16 @@ function RootLayoutNav() {
   return (
     <>
       <AuthTokenSetup />
+      {isSignedIn && <OnboardingGuard />}
       <Stack screenOptions={{ headerBackTitle: "Back" }}>
         <Stack.Screen name="(tabs)" options={{ headerShown: false }} />
         <Stack.Screen name="sign-in" options={{ headerShown: false }} />
         <Stack.Screen name="sso-callback" options={{ headerShown: false }} />
+        <Stack.Screen name="onboarding" options={{ headerShown: false }} />
+        <Stack.Screen
+          name="add-plant"
+          options={{ headerShown: false, presentation: "modal" }}
+        />
         <Stack.Screen
           name="plant/[id]"
           options={{ headerShown: false, presentation: "card" }}

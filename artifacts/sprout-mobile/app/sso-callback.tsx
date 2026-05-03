@@ -1,30 +1,13 @@
-import { useSSO } from "@clerk/clerk-expo";
-import { useRouter } from "expo-router";
-import React, { useEffect } from "react";
+import * as WebBrowser from "expo-web-browser";
+import React from "react";
 import { ActivityIndicator, StyleSheet, Text, View } from "react-native";
 
 import { useColors } from "@/hooks/useColors";
 
+WebBrowser.maybeCompleteAuthSession();
+
 export default function SSOCallbackScreen() {
   const colors = useColors();
-  const router = useRouter();
-  const { handleRedirectCallback } = useSSO();
-
-  useEffect(() => {
-    handleRedirectCallback(
-      {},
-      {
-        signInFallbackRedirectUrl: "/",
-        signUpFallbackRedirectUrl: "/",
-      }
-    )
-      .then(() => {
-        router.replace("/");
-      })
-      .catch(() => {
-        router.replace("/sign-in");
-      });
-  }, [handleRedirectCallback, router]);
 
   return (
     <View style={[styles.container, { backgroundColor: colors.background }]}>

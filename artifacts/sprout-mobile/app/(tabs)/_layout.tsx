@@ -1,11 +1,11 @@
 import { BlurView } from "expo-blur";
 import { isLiquidGlassAvailable } from "expo-glass-effect";
-import { Tabs } from "expo-router";
+import { Tabs, router } from "expo-router";
 import { Icon, Label, NativeTabs } from "expo-router/unstable-native-tabs";
 import { SymbolView } from "expo-symbols";
 import { Feather } from "@expo/vector-icons";
 import React from "react";
-import { Platform, StyleSheet, View, useColorScheme } from "react-native";
+import { Platform, Pressable, StyleSheet, View, useColorScheme } from "react-native";
 
 import { useColors } from "@/hooks/useColors";
 
@@ -20,15 +20,34 @@ function NativeTabLayout() {
         <Icon sf={{ default: "leaf", selected: "leaf.fill" }} />
         <Label>Garden</Label>
       </NativeTabs.Trigger>
+      <NativeTabs.Trigger name="add">
+        <Icon sf={{ default: "plus.circle.fill", selected: "plus.circle.fill" }} />
+        <Label></Label>
+      </NativeTabs.Trigger>
       <NativeTabs.Trigger name="calendar">
-        <Icon sf={{ default: "calendar", selected: "calendar" }} />
-        <Label>Calendar</Label>
+        <Icon sf={{ default: "sparkles", selected: "sparkles" }} />
+        <Label>Memory</Label>
       </NativeTabs.Trigger>
       <NativeTabs.Trigger name="settings">
         <Icon sf={{ default: "person.circle", selected: "person.circle.fill" }} />
         <Label>Profile</Label>
       </NativeTabs.Trigger>
     </NativeTabs>
+  );
+}
+
+function AddButton() {
+  const colors = useColors();
+  return (
+    <Pressable
+      onPress={() => router.push("/add-plant")}
+      style={({ pressed }) => [
+        styles.addBtn,
+        { backgroundColor: colors.terracotta, opacity: pressed ? 0.82 : 1 },
+      ]}
+    >
+      <Feather name="plus" size={22} color="#f4ede0" />
+    </Pressable>
   );
 }
 
@@ -99,14 +118,23 @@ function ClassicTabLayout() {
         }}
       />
       <Tabs.Screen
+        name="add"
+        options={{
+          title: "",
+          tabBarLabel: () => null,
+          tabBarIcon: () => null,
+          tabBarButton: () => <AddButton />,
+        }}
+      />
+      <Tabs.Screen
         name="calendar"
         options={{
-          title: "Calendar",
+          title: "Memory",
           tabBarIcon: ({ color }) =>
             isIOS ? (
-              <SymbolView name="calendar" tintColor={color} size={24} />
+              <SymbolView name="sparkles" tintColor={color} size={24} />
             ) : (
-              <Feather name="calendar" size={22} color={color} />
+              <Feather name="cpu" size={22} color={color} />
             ),
         }}
       />
@@ -132,3 +160,15 @@ export default function TabLayout() {
   }
   return <ClassicTabLayout />;
 }
+
+const styles = StyleSheet.create({
+  addBtn: {
+    width: 44,
+    height: 44,
+    borderRadius: 14,
+    alignItems: "center",
+    justifyContent: "center",
+    marginBottom: 8,
+    alignSelf: "center",
+  },
+});
