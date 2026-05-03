@@ -4,9 +4,9 @@ import { validateHorticulturalGuardrails } from "../utils/horticulturalGuardrail
 import { checkConsistency } from "../utils/consistencyCheck";
 import { logScheduleQA } from "../utils/qaLogger";
 import { ClimateProfile } from "./climate";
-import { VerifiedPlantData } from "./plantLookup";
+import { VerifiedPlantData, gatherVerifiedPlantData } from "./plantLookup";
 
-const MAX_RETRIES = 2;
+const MAX_RETRIES = 1;
 
 interface QAResult {
   attempt: number;
@@ -34,11 +34,15 @@ export async function generateValidatedSchedule(
   let lastResult: QAResult | null = null;
   let lastSchedule: PlantSchedule | null = null;
 
+  const scientificName = (plantData.scientificName ?? plantData.scientific_name) as string | null | undefined;
+  const commonName = (plantData.commonName ?? plantData.common_name) as string | null | undefined;
+  const preloadedVerifiedData = await gatherVerifiedPlantData(scientificName, commonName);
+
   for (let attempt = 1; attempt <= MAX_RETRIES + 1; attempt++) {
     const correctionContext = attempt > 1 && lastResult ? buildCorrectionContext(lastResult) : null;
 
     try {
-      lastSchedule = await generateSchedule(plantData, locationType, climateProfile, correctionContext);
+      lastSchedule = await generateSchedule(plantData, locationType, climateProfile, correctionContext, preloadedVerifiedData);
     } catch (err) {
       if (attempt > MAX_RETRIES) throw err;
       continue;

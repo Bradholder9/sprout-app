@@ -202,12 +202,13 @@ export async function generateSchedule(
   plantData: Record<string, unknown>,
   locationType: string,
   climateProfile: ClimateProfile,
-  correctionContext?: string | null
+  correctionContext?: string | null,
+  preloadedVerifiedData?: VerifiedPlantData
 ): Promise<PlantSchedule> {
   const scientificName = (plantData.scientificName ?? plantData.scientific_name) as string | null | undefined;
   const commonName = (plantData.commonName ?? plantData.common_name) as string | null | undefined;
 
-  const verifiedData = await gatherVerifiedPlantData(scientificName, commonName);
+  const verifiedData = preloadedVerifiedData ?? await gatherVerifiedPlantData(scientificName, commonName);
 
   const tagContext = buildTagContext(plantData);
   const perenualContext = buildPerenualContext(verifiedData.perenual);
