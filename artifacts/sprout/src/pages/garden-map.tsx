@@ -596,6 +596,7 @@ function SketchCanvas({
     startX: number; startY: number;
     startW?: number; startH?: number;
   } | null>(null);
+  const dragPosRef  = useRef<{id: number; x: number; y: number} | null>(null);
   const lpTimer    = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   const ghostStart = useRef<{ x: number; y: number; plant: Plant; dragging: boolean } | null>(null);
   const saveTimer  = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
@@ -777,20 +778,26 @@ function SketchCanvas({
   const onPlantDotMove = (e: React.PointerEvent) => {
     const dr = dragRef.current;
     if (!dr || dr.type !== "plant" || !canvasRef.current) return;
+    e.stopPropagation();
     clearTimeout(lpTimer.current);
     setPendingRemoveId(null);
     const rect = canvasRef.current.getBoundingClientRect();
     const newX = Math.max(2, Math.min(98, dr.startX + pct(e.clientX - dr.startCX, rect.width)));
     const newY = Math.max(2, Math.min(98, dr.startY + pct(e.clientY - dr.startCY, rect.height)));
-    setLocalDragPos({ id: dr.id as number, x: newX, y: newY });
+    const pos = { id: dr.id as number, x: newX, y: newY };
+    dragPosRef.current = pos;
+    setLocalDragPos(pos);
   };
 
-  const onPlantDotUp = () => {
+  const onPlantDotUp = (e: React.PointerEvent) => {
+    e.stopPropagation();
     clearTimeout(lpTimer.current);
     const dr = dragRef.current;
-    if (dr?.type === "plant" && localDragPos) {
-      onMovePlant(dr.id as number, Math.round(localDragPos.x), Math.round(localDragPos.y));
+    const finalPos = dragPosRef.current;
+    if (dr?.type === "plant" && finalPos) {
+      onMovePlant(dr.id as number, Math.round(finalPos.x), Math.round(finalPos.y));
     }
+    dragPosRef.current = null;
     setLocalDragPos(null);
     dragRef.current = null;
   };
@@ -1103,10 +1110,11 @@ function PhotoCanvas({
   const [isUploading, setIsUploading]     = useState(false);
   const [localDragPos, setLocalDragPos]   = useState<{id: number; x: number; y: number} | null>(null);
 
-  const canvasRef   = useRef<HTMLDivElement>(null);
-  const dragRef     = useRef<{ positionId: number; startCX: number; startCY: number; startX: number; startY: number } | null>(null);
-  const lpTimer     = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
-  const ghostStart  = useRef<{ x: number; y: number; plant: Plant; dragging: boolean } | null>(null);
+  const canvasRef    = useRef<HTMLDivElement>(null);
+  const dragRef      = useRef<{ positionId: number; startCX: number; startCY: number; startX: number; startY: number } | null>(null);
+  const dragPosRef   = useRef<{id: number; x: number; y: number} | null>(null);
+  const lpTimer      = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+  const ghostStart   = useRef<{ x: number; y: number; plant: Plant; dragging: boolean } | null>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
 
   const { mutate: uploadPhoto } = useUploadPlantPhoto();
@@ -1147,20 +1155,26 @@ function PhotoCanvas({
   const onPlantDotMove = (e: React.PointerEvent) => {
     const dr = dragRef.current;
     if (!dr || !canvasRef.current) return;
+    e.stopPropagation();
     clearTimeout(lpTimer.current);
     setPendingRemoveId(null);
     const rect = canvasRef.current.getBoundingClientRect();
     const newX = Math.max(2, Math.min(98, dr.startX + pct(e.clientX - dr.startCX, rect.width)));
     const newY = Math.max(2, Math.min(98, dr.startY + pct(e.clientY - dr.startCY, rect.height)));
-    setLocalDragPos({ id: dr.positionId, x: newX, y: newY });
+    const p = { id: dr.positionId, x: newX, y: newY };
+    dragPosRef.current = p;
+    setLocalDragPos(p);
   };
 
-  const onPlantDotUp = () => {
+  const onPlantDotUp = (e: React.PointerEvent) => {
+    e.stopPropagation();
     clearTimeout(lpTimer.current);
     const dr = dragRef.current;
-    if (dr && localDragPos) {
-      onMovePlant(dr.positionId, Math.round(localDragPos.x), Math.round(localDragPos.y));
+    const finalPos = dragPosRef.current;
+    if (dr && finalPos) {
+      onMovePlant(dr.positionId, Math.round(finalPos.x), Math.round(finalPos.y));
     }
+    dragPosRef.current = null;
     setLocalDragPos(null);
     dragRef.current = null;
   };
@@ -1280,8 +1294,6 @@ function PhotoCanvas({
         className="relative mx-3 rounded-2xl overflow-hidden select-none"
         style={{ height: 340, touchAction: "none" }}
         onClick={() => setPendingRemoveId(null)}
-        onPointerMove={onPlantDotMove}
-        onPointerUp={onPlantDotUp}
       >
         <img src={zone.photoUrl} alt="" className="absolute inset-0 w-full h-full object-cover" />
         {/* Drop-here hint when dragging a ghost plant */}
@@ -1303,6 +1315,8 @@ function PhotoCanvas({
             <div key={pos.id}
               style={{ position:"absolute", left:`${displayX}%`, top:`${displayY}%`, transform:"translate(-50%,-50%)", touchAction:"none", zIndex: isDragging ? 20 : 10 }}
               onPointerDown={e => onPlantDotDown(e, pos)}
+              onPointerMove={onPlantDotMove}
+              onPointerUp={onPlantDotUp}
               onClick={() => onPlantDotTap(pos)}
             >
               {showRemove && (
