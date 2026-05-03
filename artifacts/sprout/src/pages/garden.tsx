@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { Link, useLocation } from "wouter";
-import { useListPlants, useDeletePlant, getListPlantsQueryKey, useListTasks, getListTasksQueryKey } from "@workspace/api-client-react";
+import { useListPlants, useDeletePlant, getListPlantsQueryKey, useListTasks, getListTasksQueryKey, useGetMe, getGetMeQueryKey } from "@workspace/api-client-react";
 import type { Plant } from "@workspace/api-client-react";
 import { format } from "date-fns";
 import { useQueryClient } from "@tanstack/react-query";
@@ -225,6 +225,40 @@ function buildWateringSummary(rows: { name: string; days: Set<string> }[]): stri
   return rows.map(r => `${r.name}: ${dayLabels(r.days)}`).join(" · ");
 }
 
+function formatFrostDate(mmdd: string | null | undefined): string | null {
+  if (!mmdd) return null;
+  const match = mmdd.match(/^(\d{1,2})-(\d{2})$/);
+  if (match) {
+    const d = new Date(new Date().getFullYear(), parseInt(match[1]) - 1, parseInt(match[2]));
+    return format(d, "MMM d");
+  }
+  return mmdd;
+}
+
+function NextUpRow({ emoji, label, task, noTaskMsg }: {
+  emoji: string;
+  label: string;
+  task?: { plantName?: string | null; taskTitle: string; dueDate: string } | null;
+  noTaskMsg?: string;
+}) {
+  return (
+    <div className="bg-[#faf6ef] border border-[#e0d8cc] rounded-xl px-3.5 py-3" style={{ borderRadius: 12 }}>
+      <p className="font-sans font-semibold text-[11px] uppercase tracking-wider mb-1" style={{ color: "#7a9e7e" }}>
+        {emoji} {label} <span className="font-normal normal-case tracking-normal">— nothing this week</span>
+      </p>
+      {task ? (
+        <p className="font-sans text-[12px] text-forest">
+          Next: {task.plantName ? `${task.plantName} · ` : ""}{task.taskTitle} · {format(new Date(task.dueDate + "T12:00:00"), "MMM d")}
+        </p>
+      ) : (
+        <p className="font-sans text-[11px] italic" style={{ color: "#7a9e7e" }}>
+          {noTaskMsg ?? "Nothing scheduled — schedule will update as the season progresses"}
+        </p>
+      )}
+    </div>
+  );
+}
+
 function ThisWeekView() {
   const today = new Date();
   const todayStr = format(today, "yyyy-MM-dd");
@@ -236,8 +270,12 @@ function ThisWeekView() {
   const nextStartStr = format(nextStart, "yyyy-MM-dd");
   const nextEndStr   = format(nextEnd,   "yyyy-MM-dd");
 
+  // 90 days out for "next up" lookups
+  const farOutStr = format(new Date(today.getTime() + 90 * 86400000), "yyyy-MM-dd");
+
   const [showNext, setShowNext] = useState(false);
   const [showWateringGrid, setShowWateringGrid] = useState(false);
+  const [showNextWateringGrid, setShowNextWateringGrid] = useState(false);
 
   const { data: weekTasks = [] } = useListTasks(
     { dateFrom: weekStartStr, dateTo: weekEndStr, limit: 200 },
@@ -247,6 +285,12 @@ function ThisWeekView() {
     { dateFrom: nextStartStr, dateTo: nextEndStr, limit: 100 },
     { query: { queryKey: getListTasksQueryKey({ dateFrom: nextStartStr, dateTo: nextEndStr, limit: 100 }), enabled: showNext } }
   );
+  // Always fetch tasks beyond this week for "next up" fallbacks
+  const { data: futureTasks = [] } = useListTasks(
+    { dateFrom: weekEndStr, dateTo: farOutStr, limit: 40 },
+    { query: { queryKey: getListTasksQueryKey({ dateFrom: weekEndStr, dateTo: farOutStr, limit: 40 }) } }
+  );
+  const { data: me } = useGetMe({ query: { queryKey: getGetMeQueryKey() } });
 
   const weekDays = Array.from({ length: 7 }, (_, i) => {
     const d = new Date(weekStart);
@@ -262,29 +306,140 @@ function ThisWeekView() {
     t => t.taskType !== "watering" && t.taskType !== "fertilizing" && t.taskType !== "pruning" && !t.isMilestone
   );
 
-  // Build plant × day grid for watering
-  const wateringByPlant: Record<number, { name: string; days: Set<string> }> = {};
-  wateringTasks.forEach(t => {
-    if (!t.plantId) return;
-    if (!wateringByPlant[t.plantId]) wateringByPlant[t.plantId] = { name: t.plantName ?? "Plant", days: new Set() };
-    wateringByPlant[t.plantId].days.add(t.dueDate);
-  });
-  const wateringRows = Object.values(wateringByPlant);
-  const wateringSummary = buildWateringSummary(wateringRows);
+  // "Next up" fallbacks: first task of each type beyond this week
+  const nextUpFeeding  = futureTasks.find(t => t.taskType === "fertilizing" && t.dueDate > weekEndStr) ?? null;
+  const nextUpPruning  = futureTasks.find(t => t.taskType === "pruning"      && t.dueDate > weekEndStr) ?? null;
+
+  // For next-week section: tasks beyond next week end
+  const nextWaterTasks = nextTasks.filter(t => t.taskType === "watering");
+  const nextFeedingTasks = nextTasks.filter(t => t.taskType === "fertilizing");
+  const nextPruningTasks = nextTasks.filter(t => t.taskType === "pruning");
+  const nextUpFeedingForNextWeek  = futureTasks.find(t => t.taskType === "fertilizing" && t.dueDate > nextEndStr) ?? null;
+  const nextUpPruningForNextWeek  = futureTasks.find(t => t.taskType === "pruning"      && t.dueDate > nextEndStr) ?? null;
+
+  // Build plant × day grid for watering (current week)
+  function buildWateringGrid(tasks: typeof weekTasks) {
+    const byPlant: Record<number, { name: string; days: Set<string> }> = {};
+    tasks.forEach(t => {
+      if (!t.plantId) return;
+      if (!byPlant[t.plantId]) byPlant[t.plantId] = { name: t.plantName ?? "Plant", days: new Set() };
+      byPlant[t.plantId].days.add(t.dueDate);
+    });
+    return Object.values(byPlant);
+  }
+
+  const wateringRows     = buildWateringGrid(wateringTasks);
+  const nextWateringRows = buildWateringGrid(nextWaterTasks);
+  const wateringSummary  = buildWateringSummary(wateringRows);
+  const cp = me?.climateProfile;
 
   function seasonalIcon(type: string) {
     const map: Record<string, string> = { protect: "🛡️", plant: "🌱", inspect: "🔍", harvest: "🌾", photo: "📸" };
     return map[type] ?? "📅";
   }
 
-  if (weekTasks.length === 0) {
+  function WateringSection({ rows, days, gridId, summary }: {
+    rows: { name: string; days: Set<string> }[];
+    days: Date[];
+    gridId: string;
+    summary: string;
+  }) {
+    const [open, setOpen] = useState(false);
+    const isCurrentWeek = gridId === "current";
+    const ctrl = isCurrentWeek ? { open: showWateringGrid, setOpen: setShowWateringGrid } : { open: showNextWateringGrid, setOpen: setShowNextWateringGrid };
     return (
-      <div className="flex flex-col items-center justify-center py-16 px-5 text-center gap-3">
-        <p className="font-serif italic text-[17px] text-sage leading-snug">Your garden is all caught up this week 🌱</p>
-        <p className="font-sans text-[12px] text-sage">Check back soon — tasks will appear here as they come due.</p>
+      <div>
+        <div className="flex items-center justify-between mb-2">
+          <div className="flex items-center gap-2">
+            <span className="text-[15px]">💧</span>
+            <span className="font-sans font-semibold text-[11px] uppercase tracking-wider" style={{ color: "#7a9e7e" }}>Watering</span>
+          </div>
+          <span className="font-sans text-[11px]" style={{ color: "#7a9e7e" }}>{rows.length} plant{rows.length !== 1 ? "s" : ""} this week</span>
+        </div>
+        {rows.length > 0 ? (
+          <>
+            <p className="font-sans text-[12px] leading-relaxed" style={{ color: "#7a9e7e" }}>{summary}</p>
+            <p className="font-sans text-[11px] italic mt-1" style={{ color: "#7a9e7e" }}>Check soil first — skip if still moist 5 cm down.</p>
+            <button onClick={() => ctrl.setOpen(s => !s)} className="font-sans text-[12px] mt-2 active:opacity-70 transition-opacity" style={{ color: "#7a9e7e" }}>
+              {ctrl.open ? "Hide schedule ↑" : "Show watering schedule →"}
+            </button>
+            {ctrl.open && (
+              <div className="mt-3 bg-parchment border border-border-color rounded-xl overflow-hidden">
+                <div className="grid border-b border-border-color" style={{ gridTemplateColumns: "1fr repeat(7, 34px)" }}>
+                  <div className="px-3 py-2" />
+                  {days.map(d => {
+                    const ds = format(d, "yyyy-MM-dd");
+                    return (
+                      <div key={ds} className={`flex items-center justify-center py-2 ${ds === todayStr ? "bg-[#ddf0f7]" : ""}`}>
+                        <span className="font-sans text-[10px] uppercase" style={{ color: "#7a9e7e" }}>{format(d, "EEE").slice(0, 2)}</span>
+                      </div>
+                    );
+                  })}
+                </div>
+                {rows.map((row, i) => (
+                  <div key={i} className={`grid ${i < rows.length - 1 ? "border-b border-border-color" : ""}`} style={{ gridTemplateColumns: "1fr repeat(7, 34px)" }}>
+                    <div className="px-3 py-2.5 flex items-center min-w-0">
+                      <span className="font-sans text-[12px] truncate" style={{ color: "#7a9e7e" }}>{row.name}</span>
+                    </div>
+                    {days.map(d => {
+                      const ds = format(d, "yyyy-MM-dd");
+                      return (
+                        <div key={ds} className={`flex items-center justify-center py-2.5 ${ds === todayStr ? "bg-[#ddf0f7]" : ""}`}>
+                          {row.days.has(ds) && <span className="text-[13px]">💧</span>}
+                        </div>
+                      );
+                    })}
+                  </div>
+                ))}
+              </div>
+            )}
+          </>
+        ) : (
+          <p className="font-sans text-[12px] italic" style={{ color: "#7a9e7e" }}>No watering scheduled this week.</p>
+        )}
       </div>
     );
   }
+
+  // Season at a glance card — shown when week has no tasks
+  function SeasonCard() {
+    if (!cp) return null;
+    const safeToPlant  = formatFrostDate(cp.lastFrostSafe ?? cp.lastFrost);
+    const firstFrost   = formatFrostDate(cp.firstFrost);
+    const growingDays  = cp.growingSeasonDays;
+    return (
+      <div className="bg-parchment border border-border-color rounded-xl px-4 py-4">
+        <p className="font-serif font-medium text-[15px] text-forest mb-3">Your growing season at a glance</p>
+        <div className="flex flex-col gap-2">
+          {safeToPlant && (
+            <div className="flex justify-between">
+              <span className="font-sans text-[12px]" style={{ color: "#7a9e7e" }}>Safe to plant outdoors</span>
+              <span className="font-sans text-[12px] text-forest">{safeToPlant}</span>
+            </div>
+          )}
+          {firstFrost && (
+            <div className="flex justify-between">
+              <span className="font-sans text-[12px]" style={{ color: "#7a9e7e" }}>First fall frost</span>
+              <span className="font-sans text-[12px] text-forest">{firstFrost}</span>
+            </div>
+          )}
+          {growingDays > 0 && (
+            <div className="flex justify-between">
+              <span className="font-sans text-[12px]" style={{ color: "#7a9e7e" }}>Growing season</span>
+              <span className="font-sans text-[12px] text-forest">{growingDays} days</span>
+            </div>
+          )}
+        </div>
+        <p className="font-sans text-[11px] italic mt-3" style={{ color: "#7a9e7e" }}>Your plants are all caught up this week 🌱</p>
+      </div>
+    );
+  }
+
+  const nextWeekDays = Array.from({ length: 7 }, (_, i) => {
+    const d = new Date(nextStart);
+    d.setDate(nextStart.getDate() + i);
+    return d;
+  });
 
   return (
     <div className="px-5 py-4 flex flex-col gap-6">
@@ -294,7 +449,10 @@ function ThisWeekView() {
         {format(weekStart, "MMM d")} – {format(weekEnd, "MMM d")}
       </p>
 
-      {/* ── Section 1: This week in your garden (milestones) — always first ── */}
+      {/* ── Section 1: Watering — always first, always visible ── */}
+      <WateringSection rows={wateringRows} days={weekDays} gridId="current" summary={wateringSummary} />
+
+      {/* ── Section 2: This week in your garden (milestones) ── */}
       {milestoneTasks.length > 0 && (
         <div>
           <div className="flex items-center gap-2 mb-3">
@@ -303,16 +461,10 @@ function ThisWeekView() {
           </div>
           <div>
             {milestoneTasks.map((t, i) => (
-              <div
-                key={i}
-                className="flex items-start gap-3 py-2.5"
-                style={{ borderBottom: i < milestoneTasks.length - 1 ? "1px solid #e0d8cc" : "none" }}
-              >
+              <div key={i} className="flex items-start gap-3 py-2.5" style={{ borderBottom: i < milestoneTasks.length - 1 ? "1px solid #e0d8cc" : "none" }}>
                 <span className="text-[18px] mt-0.5 shrink-0">🌿</span>
                 <div className="flex-1 min-w-0">
-                  <p className="font-sans text-[13px] text-forest leading-snug">
-                    {t.weekSummaryText ?? t.taskTitle}
-                  </p>
+                  <p className="font-sans text-[13px] text-forest leading-snug">{t.weekSummaryText ?? t.taskTitle}</p>
                 </div>
                 <span className="font-sans text-[10px] shrink-0 mt-1" style={{ color: "#7a9e7e" }}>
                   {t.dueDate === todayStr ? "Today" : format(new Date(t.dueDate + "T12:00:00"), "MMM d")}
@@ -323,8 +475,8 @@ function ThisWeekView() {
         </div>
       )}
 
-      {/* ── Section 2: Feeding ── */}
-      {feedingTasks.length > 0 && (
+      {/* ── Section 3: Feeding — or next-up row if none this week ── */}
+      {feedingTasks.length > 0 ? (
         <div>
           <div className="flex items-center justify-between mb-3">
             <div className="flex items-center gap-2">
@@ -335,7 +487,7 @@ function ThisWeekView() {
           </div>
           <div className="flex flex-col gap-2">
             {feedingTasks.map((t, i) => (
-              <div key={i} className="bg-white border border-[#e0d8cc] rounded-xl px-3 py-3" style={{ borderRadius: 12 }}>
+              <div key={i} className="bg-white border border-[#e0d8cc] rounded-xl px-3 py-3">
                 <div className="flex items-center justify-between mb-0.5">
                   <span className="font-sans font-medium text-[13px] text-forest">{t.plantName}</span>
                   <span className="font-sans text-[11px]" style={{ color: "#7a9e7e" }}>{format(new Date(t.dueDate + "T12:00:00"), "EEEE")}</span>
@@ -344,21 +496,21 @@ function ThisWeekView() {
                   <span className="font-sans font-medium text-[13px] text-forest">{t.taskTitle}</span>
                   {t.npkNote && (
                     <span className="shrink-0 font-sans font-semibold text-[9px] px-2 py-0.5 rounded-full" style={{ background: "#fdf2dc", color: "#c97d1a" }}>
-                      {t.npkNote.replace("NPK: ", "").replace("NPK:", "")}
+                      {t.npkNote.replace(/NPK:\s?/, "")}
                     </span>
                   )}
                 </div>
-                {t.taskDetail && (
-                  <p className="font-sans text-[11px] leading-snug mt-1" style={{ color: "#7a9e7e" }}>{t.taskDetail}</p>
-                )}
+                {t.taskDetail && <p className="font-sans text-[11px] leading-snug mt-1" style={{ color: "#7a9e7e" }}>{t.taskDetail}</p>}
               </div>
             ))}
           </div>
         </div>
+      ) : (
+        <NextUpRow emoji="🌿" label="Feeding" task={nextUpFeeding} />
       )}
 
-      {/* ── Section 3: Pruning & care ── */}
-      {pruningTasks.length > 0 && (
+      {/* ── Section 4: Pruning — or next-up row if none this week ── */}
+      {pruningTasks.length > 0 ? (
         <div>
           <div className="flex items-center justify-between mb-3">
             <div className="flex items-center gap-2">
@@ -375,16 +527,16 @@ function ThisWeekView() {
                   <span className="font-sans text-[11px]" style={{ color: "#7a9e7e" }}>{format(new Date(t.dueDate + "T12:00:00"), "EEE d")}</span>
                 </div>
                 <p className="font-sans font-medium text-[13px] text-forest">{t.taskTitle}</p>
-                {t.taskDetail && (
-                  <p className="font-sans text-[11px] leading-snug mt-1 line-clamp-2" style={{ color: "#7a9e7e" }}>{t.taskDetail}</p>
-                )}
+                {t.taskDetail && <p className="font-sans text-[11px] leading-snug mt-1 line-clamp-2" style={{ color: "#7a9e7e" }}>{t.taskDetail}</p>}
               </div>
             ))}
           </div>
         </div>
+      ) : (
+        <NextUpRow emoji="✂️" label="Pruning & care" task={nextUpPruning} />
       )}
 
-      {/* ── Section 4: Seasonal tasks ── */}
+      {/* ── Section 5: Seasonal tasks — only if present ── */}
       {seasonalTasks.length > 0 && (
         <div>
           <div className="flex items-center gap-2 mb-3">
@@ -393,116 +545,55 @@ function ThisWeekView() {
           </div>
           <div>
             {seasonalTasks.map((t, i) => (
-              <div
-                key={i}
-                className="flex items-center gap-3 py-2.5"
-                style={{ borderBottom: i < seasonalTasks.length - 1 ? "1px solid #e0d8cc" : "none" }}
-              >
+              <div key={i} className="flex items-center gap-3 py-2.5" style={{ borderBottom: i < seasonalTasks.length - 1 ? "1px solid #e0d8cc" : "none" }}>
                 <span className="text-[18px] shrink-0">{seasonalIcon(t.taskType)}</span>
                 <div className="flex-1 min-w-0">
                   <p className="font-sans text-[13px] text-forest leading-snug">{t.taskTitle}</p>
                   {t.plantName && <p className="font-sans text-[11px] mt-0.5" style={{ color: "#7a9e7e" }}>{t.plantName}</p>}
                 </div>
-                <span className="font-sans text-[10px] shrink-0" style={{ color: "#7a9e7e" }}>
-                  {format(new Date(t.dueDate + "T12:00:00"), "EEE d")}
-                </span>
-              </div>
-            ))}
-          </div>
-        </div>
-      )}
-
-      {/* ── Section 5: Watering — collapsed summary, last ── */}
-      {wateringRows.length > 0 && (
-        <div>
-          <div className="flex items-center justify-between mb-2">
-            <div className="flex items-center gap-2">
-              <span className="text-[15px]">💧</span>
-              <span className="font-sans font-semibold text-[11px] uppercase tracking-wider" style={{ color: "#7a9e7e" }}>Watering</span>
-            </div>
-            <span className="font-sans text-[11px]" style={{ color: "#7a9e7e" }}>{wateringRows.length} plant{wateringRows.length !== 1 ? "s" : ""} need water this week</span>
-          </div>
-
-          {/* Summary line */}
-          <p className="font-sans text-[12px] leading-relaxed" style={{ color: "#7a9e7e" }}>
-            {wateringSummary}
-          </p>
-          <p className="font-sans text-[11px] italic mt-1" style={{ color: "#7a9e7e" }}>
-            Check soil first — skip if still moist 5 cm down.
-          </p>
-
-          {/* Expand toggle */}
-          <button
-            onClick={() => setShowWateringGrid(s => !s)}
-            className="font-sans text-[12px] mt-2 active:opacity-70 transition-opacity"
-            style={{ color: "#7a9e7e" }}
-          >
-            {showWateringGrid ? "Hide schedule ↑" : "Show watering schedule →"}
-          </button>
-
-          {/* Full plant × day grid */}
-          {showWateringGrid && (
-            <div className="mt-3 bg-parchment border border-border-color rounded-xl overflow-hidden">
-              <div className="grid border-b border-border-color" style={{ gridTemplateColumns: "1fr repeat(7, 34px)" }}>
-                <div className="px-3 py-2" />
-                {weekDays.map(d => {
-                  const ds = format(d, "yyyy-MM-dd");
-                  return (
-                    <div key={ds} className={`flex items-center justify-center py-2 ${ds === todayStr ? "bg-[#ddf0f7]" : ""}`}>
-                      <span className="font-sans text-[10px] uppercase" style={{ color: "#7a9e7e" }}>{format(d, "EEE").slice(0, 2)}</span>
-                    </div>
-                  );
-                })}
-              </div>
-              {wateringRows.map((row, i) => (
-                <div
-                  key={i}
-                  className={`grid ${i < wateringRows.length - 1 ? "border-b border-border-color" : ""}`}
-                  style={{ gridTemplateColumns: "1fr repeat(7, 34px)" }}
-                >
-                  <div className="px-3 py-2.5 flex items-center min-w-0">
-                    <span className="font-sans text-[12px] truncate" style={{ color: "#7a9e7e" }}>{row.name}</span>
-                  </div>
-                  {weekDays.map(d => {
-                    const ds = format(d, "yyyy-MM-dd");
-                    return (
-                      <div key={ds} className={`flex items-center justify-center py-2.5 ${ds === todayStr ? "bg-[#ddf0f7]" : ""}`}>
-                        {row.days.has(ds) && <span className="text-[13px]">💧</span>}
-                      </div>
-                    );
-                  })}
-                </div>
-              ))}
-            </div>
-          )}
-        </div>
-      )}
-
-      {/* ── Coming up next week ── */}
-      <div>
-        <button
-          onClick={() => setShowNext(s => !s)}
-          className="font-sans text-[12px] active:opacity-70 transition-opacity"
-          style={{ color: "#7a9e7e" }}
-        >
-          {showNext ? "Hide next week ↑" : "Show next week →"}
-        </button>
-        {showNext && (
-          <div className="mt-3 flex flex-col gap-2">
-            <p className="font-sans font-medium text-[11px] uppercase tracking-wide" style={{ color: "#7a9e7e" }}>
-              {format(nextStart, "MMM d")} – {format(nextEnd, "MMM d")}
-            </p>
-            {nextTasks.length === 0 ? (
-              <p className="font-sans text-[12px] italic" style={{ color: "#7a9e7e" }}>Nothing scheduled yet.</p>
-            ) : nextTasks.slice(0, 8).map((t, i) => (
-              <div key={i} className="flex items-center gap-3 bg-parchment border border-border-color rounded-xl px-3 py-2.5">
-                <span className="text-[14px]">{taskEmoji(t.taskType)}</span>
-                <div className="flex-1 min-w-0">
-                  <p className="font-sans text-[12px] text-forest truncate">{t.plantName} — {t.taskTitle}</p>
-                </div>
                 <span className="font-sans text-[10px] shrink-0" style={{ color: "#7a9e7e" }}>{format(new Date(t.dueDate + "T12:00:00"), "EEE d")}</span>
               </div>
             ))}
+          </div>
+        </div>
+      )}
+
+      {/* ── Season at a glance — only when the whole week is empty ── */}
+      {weekTasks.length === 0 && <SeasonCard />}
+
+      {/* ── Next week ── */}
+      <div>
+        <button onClick={() => setShowNext(s => !s)} className="font-sans text-[12px] active:opacity-70 transition-opacity" style={{ color: "#7a9e7e" }}>
+          {showNext ? "Hide next week ↑" : "Show next week →"}
+        </button>
+        {showNext && (
+          <div className="mt-4 flex flex-col gap-5">
+            <p className="font-sans font-medium text-[11px] uppercase tracking-wide" style={{ color: "#7a9e7e" }}>
+              {format(nextStart, "MMM d")} – {format(nextEnd, "MMM d")}
+            </p>
+
+            {/* Watering next week — always shown */}
+            <WateringSection rows={nextWateringRows} days={nextWeekDays} gridId="next" summary={buildWateringSummary(nextWateringRows)} />
+
+            {/* Non-watering next-week tasks */}
+            {nextTasks.filter(t => t.taskType !== "watering").length > 0 ? (
+              <div className="flex flex-col gap-2">
+                {nextTasks.filter(t => t.taskType !== "watering").slice(0, 8).map((t, i) => (
+                  <div key={i} className="flex items-center gap-3 bg-parchment border border-border-color rounded-xl px-3 py-2.5">
+                    <span className="text-[14px]">{taskEmoji(t.taskType)}</span>
+                    <div className="flex-1 min-w-0">
+                      <p className="font-sans text-[12px] text-forest truncate">{t.plantName} — {t.taskTitle}</p>
+                    </div>
+                    <span className="font-sans text-[10px] shrink-0" style={{ color: "#7a9e7e" }}>{format(new Date(t.dueDate + "T12:00:00"), "EEE d")}</span>
+                  </div>
+                ))}
+              </div>
+            ) : (
+              <div className="flex flex-col gap-2">
+                <NextUpRow emoji="🌿" label="Feeding" task={nextUpFeedingForNextWeek} />
+                <NextUpRow emoji="✂️" label="Pruning & care" task={nextUpPruningForNextWeek} />
+              </div>
+            )}
           </div>
         )}
       </div>

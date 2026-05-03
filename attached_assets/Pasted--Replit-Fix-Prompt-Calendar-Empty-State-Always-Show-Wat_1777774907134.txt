@@ -1,0 +1,224 @@
+# Replit Fix Prompt — Calendar Empty State + Always Show Watering
+
+The calendar currently shows "Nothing scheduled yet" when no feeding,
+pruning, or milestone tasks fall in the current week. This makes the
+calendar feel broken. Fix with two changes:
+
+1. Always show watering — it was demoted too far, bring it back as a
+   visible section even when it's the only thing happening
+2. When a task category has nothing this week, show the NEXT upcoming
+   event for that category instead of nothing
+
+---
+
+## CHANGE 1 — Watering always shows, styled as a proper section
+
+Watering should always be visible in the weekly calendar. It was correctly
+deprioritised from being the headline, but it should not disappear.
+
+Show it as the first section every week (it's the most frequent task and
+gives the calendar a baseline of useful content even in quiet weeks):
+
+### Watering section — always present
+
+Header row: 💧 "WATERING" DM Sans 600 11px sage uppercase left.
+"[N] plants need water this week" DM Sans 400 11px sage right.
+
+Below header: the compact summary line.
+DM Sans 400 12px sage, line-height 1.6:
+"Most plants: [day names] · [Plant with different day]: [day]"
+
+Example: "Most plants: Tue, Fri · Oriental Poppy: Wed, Sat"
+
+Below that: the soil check tip in italic sage 11px.
+
+"Show watering schedule →" expands the full plant-day grid.
+
+This section is always visible. Never hidden. Never replaced with "nothing".
+
+---
+
+## CHANGE 2 — "Next up" fallback for empty categories
+
+For feeding, pruning, and seasonal sections — if nothing falls in the
+current week, do not show the section header with empty content.
+Instead show a "Next up" preview row within a combined "Coming up" section.
+
+### Logic for each category:
+
+```javascript
+async function getWeeklyCalendarData(userId, weekStart, weekEnd) {
+  // Get tasks for THIS week
+  const thisWeekTasks = await db.all(
+    `SELECT t.*, p.nickname, p.common_name, p.display_photo_url
+     FROM tasks t JOIN plants p ON t.plant_id = p.id
+     WHERE t.user_id = ? AND t.completed = 0
+     AND date(t.due_date) >= date(?) AND date(t.due_date) <= date(?)
+     ORDER BY t.due_date ASC`,
+    [userId, weekStart, weekEnd]
+  );
+
+  // Get NEXT upcoming task for each category (beyond this week)
+  const nextFeeding = await db.get(
+    `SELECT t.*, p.nickname FROM tasks t JOIN plants p ON t.plant_id = p.id
+     WHERE t.user_id = ? AND t.completed = 0
+     AND t.task_type = 'fertilizing' AND date(t.due_date) > date(?)
+     ORDER BY t.due_date ASC LIMIT 1`,
+    [userId, weekEnd]
+  );
+
+  const nextPruning = await db.get(
+    `SELECT t.*, p.nickname FROM tasks t JOIN plants p ON t.plant_id = p.id
+     WHERE t.user_id = ? AND t.completed = 0
+     AND t.task_type = 'pruning' AND date(t.due_date) > date(?)
+     ORDER BY t.due_date ASC LIMIT 1`,
+    [userId, weekEnd]
+  );
+
+  const nextMilestone = await db.get(
+    `SELECT t.*, p.nickname FROM tasks t JOIN plants p ON t.plant_id = p.id
+     WHERE t.user_id = ? AND t.completed = 0
+     AND t.task_type NOT IN ('watering', 'fertilizing', 'pruning')
+     AND date(t.due_date) > date(?)
+     ORDER BY t.due_date ASC LIMIT 1`,
+    [userId, weekEnd]
+  );
+
+  return { thisWeekTasks, nextFeeding, nextPruning, nextMilestone };
+}
+```
+
+### Rendering logic:
+
+```javascript
+function renderWeeklyCalendar(data) {
+  const { thisWeekTasks, nextFeeding, nextPruning, nextMilestone } = data;
+
+  const thisWeekFeeding = thisWeekTasks.filter(t => t.task_type === 'fertilizing');
+  const thisWeekPruning = thisWeekTasks.filter(t => t.task_type === 'pruning');
+  const thisWeekMilestones = thisWeekTasks.filter(t =>
+    !['watering','fertilizing','pruning'].includes(t.task_type)
+  );
+
+  // Section 1: This week in your garden (milestones) — if any
+  if (thisWeekMilestones.length > 0) {
+    renderMilestoneSection(thisWeekMilestones);
+  }
+
+  // Section 2: Feeding — show this week's OR next upcoming
+  if (thisWeekFeeding.length > 0) {
+    renderFeedingSection(thisWeekFeeding);
+  } else if (nextFeeding) {
+    renderNextUpRow('feeding', nextFeeding);
+  }
+
+  // Section 3: Pruning — show this week's OR next upcoming
+  if (thisWeekPruning.length > 0) {
+    renderPruningSection(thisWeekPruning);
+  } else if (nextPruning) {
+    renderNextUpRow('pruning', nextPruning);
+  }
+
+  // Section 4: Watering — ALWAYS show
+  renderWateringSection(thisWeekTasks.filter(t => t.task_type === 'watering'));
+}
+```
+
+### "Next up" row design
+
+When a category has nothing this week but has something coming:
+
+```
+┌─────────────────────────────────────────────────────────┐
+│  🌿 FEEDING — nothing this week                          │
+│  Next: Oriental Poppy · Feed with 10-10-10 · May 14     │
+└─────────────────────────────────────────────────────────┘
+```
+
+Styling:
+Background: `#faf6ef`, 1px border `#e0d8cc`, 12px radius, 12px 14px padding.
+Margin-top: 14px.
+
+Header line: "[emoji] [CATEGORY]" DM Sans 600 11px sage uppercase left.
+"— nothing this week" DM Sans 400 11px sage (same line, no caps).
+
+Next up line: "Next: [plant name] · [task title] · [formatted date]"
+DM Sans 400 12px `#1c3a28`.
+Date format: "May 14" if same year, "14 May 2027" if next year.
+
+If there is no upcoming task at all for this category (genuinely nothing
+scheduled in the future):
+Show: "Next: Nothing scheduled — schedule will update as season progresses"
+DM Sans 400 11px sage italic.
+
+---
+
+## CHANGE 3 — Week with nothing at all
+
+If a user's week genuinely has zero tasks of any type (e.g. a brand new
+user who just added plants and no tasks have been generated yet):
+
+Do NOT show "Nothing scheduled yet" as the only content.
+
+Instead show two things:
+
+**Still show watering** — even for new users, if plants exist, watering
+tasks should exist. If no watering tasks exist either, something is wrong
+with task generation — trigger a regeneration silently.
+
+**Show a "your season at a glance" summary card:**
+
+```
+┌─────────────────────────────────────────────────────────┐
+│  Your growing season at a glance                         │
+│                                                          │
+│  Safe to plant outdoors     May 17                       │
+│  First fall frost           Oct 8                        │
+│  Growing season             183 days                     │
+│                                                          │
+│  Your plants are all caught up this week 🌱              │
+└─────────────────────────────────────────────────────────┘
+```
+
+Cormorant Garamond 500 15px forest for the title.
+DM Sans 400 12px sage for the data rows.
+Small italic sage line at the bottom.
+
+This makes even a quiet week feel informative rather than broken.
+
+---
+
+## CHANGE 4 — Fix "Nothing scheduled yet" for next week
+
+The current screenshot shows "MAY 4 – MAY 10 — Nothing scheduled yet"
+when Show next week is tapped. Apply the same logic — if next week has
+no category-specific tasks, show "next up" rows for each category and
+always show the watering summary.
+
+The "nothing scheduled yet" string should be removed from the codebase
+entirely and replaced with the "next up" fallback.
+
+```javascript
+// Remove this:
+if (tasks.length === 0) {
+  return <div>Nothing scheduled yet.</div>
+}
+
+// Replace with: always render the watering section + next-up rows
+// There is always something to show.
+```
+
+---
+
+## VERIFICATION CHECKLIST
+
+- [ ] Watering section always visible even when it's the only content
+- [ ] "Nothing scheduled yet" text does not appear anywhere in the calendar
+- [ ] Empty feeding week shows "Next: [plant] · [task] · [date]" row
+- [ ] Empty pruning week shows next upcoming pruning task
+- [ ] "Nothing this week" label appears on the next-up row, not alone
+- [ ] Next week view shows next-up rows instead of "Nothing scheduled yet"
+- [ ] Brand new user with no tasks sees season-at-a-glance card
+- [ ] Season-at-a-glance shows safe planting date, first frost, growing days
+- [ ] All data in next-up rows comes from actual task records, not placeholder
+- [ ] Formatted dates show "May 14" style, not ISO format
