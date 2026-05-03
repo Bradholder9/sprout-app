@@ -78,7 +78,7 @@ export async function generateTasksForPlant(
   const tasksToInsert: (typeof tasksTable.$inferInsert)[] = [];
   const nickname = plantNickname ?? "plant";
 
-  // Watering tasks
+  // Watering tasks — stagger start date by plantId so plants water on different days
   const wateringDays: Record<string, number> = {
     spring: schedule.watering.spring_frequency_days ?? schedule.watering.spring_days ?? 7,
     summer: schedule.watering.summer_frequency_days ?? schedule.watering.summer_days ?? 5,
@@ -88,7 +88,9 @@ export async function generateTasksForPlant(
 
   const waterFrequency = wateringDays[season] ?? wateringDays.summer ?? 7;
   const wateringDetail = buildWateringDetail(schedule, season);
-  let waterDate = new Date(today);
+  // Offset start by plantId % frequency so different plants land on different days
+  const staggerOffset = plantId % Math.max(1, waterFrequency);
+  let waterDate = addDays(today, staggerOffset);
   while (waterDate <= ninetyDaysOut) {
     tasksToInsert.push({
       plantId,

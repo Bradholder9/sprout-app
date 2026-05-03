@@ -83,12 +83,20 @@ router.post("/plants", requireAuth, async (req, res) => {
     growerNotes, allOtherText, unreadableFields, matureHeightCm,
   } = req.body;
 
+  // Ensure plants always have a usable name — never store null/empty names
+  function capitalizeFirst(s: string) { return s.charAt(0).toUpperCase() + s.slice(1); }
+  const resolvedCommonName = commonName?.trim()
+    || nickname?.trim()
+    || (scientificName ? capitalizeFirst(scientificName.split(" ").slice(0, 2).join(" ")) : null)
+    || "My plant";
+  const resolvedNickname = (nickname?.trim()) || resolvedCommonName;
+
   const [plant] = await db.insert(plantsTable).values({
     userId: user.id,
-    commonName,
+    commonName: resolvedCommonName,
     scientificName,
     cultivarName,
-    nickname,
+    nickname: resolvedNickname,
     plantType,
     locationType,
     sunRequirements,
