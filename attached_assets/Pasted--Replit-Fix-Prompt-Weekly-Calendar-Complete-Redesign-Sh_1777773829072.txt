@@ -1,0 +1,280 @@
+# Replit Fix Prompt — Weekly Calendar Complete Redesign
+## Show what matters: pruning, feeding, milestones — not just watering rows
+
+Three problems to fix in one pass:
+1. Plants showing as "Plant" with no name — fix the data
+2. All watering on same day — distribute across the week properly
+3. Calendar shows only watering — show all task types, make watering a summary
+
+---
+
+## FIX 1 — Unnamed plants showing as "Plant"
+
+Three rows show "Plant" instead of a real name. This means those plant
+records have a null or empty nickname and common_name in the database.
+
+### Step 1A — Find and fix the unnamed plants
+
+```sql
+-- See which plants have no name:
+SELECT id, common_name, nickname, scientific_name, added_at
+FROM plants
+WHERE (nickname IS NULL OR nickname = '' OR nickname = 'Plant')
+AND user_id = [current user id];
+```
+
+For each unnamed plant:
+- If scientific_name exists: derive a common name from it
+  e.g. "Paeonia lactiflora" → "Peony"
+- If tag data exists in the plant record: extract the name from it
+- If nothing: name it "Plant [N]" where N is a sequential number
+
+```sql
+-- Update unnamed plants using scientific name where possible:
+UPDATE plants
+SET common_name = 'Peony', nickname = 'Peony'
+WHERE (nickname IS NULL OR nickname = 'Plant')
+AND scientific_name LIKE 'Paeonia%';
+
+-- For any remaining unnamed plants, give sequential names:
+UPDATE plants
+SET nickname = 'Plant ' || id
+WHERE nickname IS NULL OR nickname = '' OR nickname = 'Plant';
+```
+
+### Step 1B — Prevent future unnamed plants
+
+In the plant creation route, before saving to the database, ensure
+nickname and common_name are never null or empty:
+
+```javascript
+// After tag extraction or name search:
+const nickname = plantData.nickname
+  || plantData.common_name
+  || (plantData.scientific_name
+      ? capitalizeFirstWord(plantData.scientific_name)
+      : null)
+  || 'My plant';
+
+const common_name = plantData.common_name
+  || plantData.nickname
+  || nickname;
+```
+
+---
+
+## FIX 2 — Distribute watering days across the week
+
+All plants are currently showing watering on Saturday. This means task
+generation is using the same start date for all plants, so they all land
+on the same day of week.
+
+### Fix 2A — Stagger task start dates by plant ID
+
+When generating tasks for a user's garden, offset the start date for
+each plant slightly so watering doesn't cluster:
+
+```javascript
+function getStaggeredStartDate(plantId, baseDate = new Date()) {
+  // Use plant ID to create a consistent offset (0-6 days)
+  // This distributes plants across the week naturally
+  const offset = plantId % 7;
+  const start = new Date(baseDate);
+  start.setDate(start.getDate() + offset);
+  start.setHours(0, 0, 0, 0);
+  return start;
+}
+
+// In generateTasksForPlant:
+const startDate = getStaggeredStartDate(plantId);
+// Then generate watering tasks from this start date
+// using the plant's frequency interval
+```
+
+This means Plant ID 1 starts watering today, Plant ID 2 starts tomorrow,
+Plant ID 3 starts the day after — naturally spreading across the week.
+
+### Fix 2B — Regenerate all tasks with staggered dates
+
+```sql
+DELETE FROM tasks WHERE completed = 0;
+```
+
+Then call the regeneration route: GET /api/admin/regenerate-tasks
+
+---
+
+## FIX 3 — Weekly calendar: show all task types, watering as summary
+
+This is the main redesign. The weekly view should surface the important,
+memorable, time-sensitive tasks — fertilizing, pruning, seasonal milestones —
+and collapse watering to a single summary line because Bailey already knows
+to water her plants.
+
+### New weekly view structure
+
+Remove the plant-day grid for watering as the primary display.
+Replace with this layout:
+
+---
+
+### Section 1 — THIS WEEK IN YOUR GARDEN (always first if items exist)
+
+The most valuable section. Garden-level events that aren't obvious.
+Driven by seasonal_tasks with high/critical priority and one-time events.
+
+Header: 🌱 "This week in your garden"
+DM Sans 600 11px `#7a9e7e` uppercase letter-spaced. No card border.
+
+Each item: simple row, flex, gap 12px, padding 10px 0,
+border-bottom 1px `#e0d8cc`. Last item no border.
+
+Left: emoji icon (20px)
+Middle: DM Sans 400 13px `#1c3a28`, line-height 1.5
+  Specific, garden-level language — not "Water Oriental Poppy"
+  but "Oriental Poppy entering peak bloom — deadhead spent flowers
+  to extend flowering and prevent self-seeding"
+Right: date context DM Sans 400 10px `#7a9e7e` — "This week" / "By Fri" / "Ongoing"
+
+Examples of items that appear here (derive from schedule + climate data):
+- Milestones: "Lavender will finish first flush of bloom — prune lightly
+  after flowering to encourage second flush and maintain shape"
+- Seasonal: "Safe planting date May 17 approaching — start hardening off
+  any tender seedlings now if not already done"
+- Frost: "Last frost risk window closes — frost-sensitive plants can stay
+  out overnight safely after May 17"
+- Harvest: "Check Oriental Poppy seed pods — harvest seeds now if you want
+  to save them before pods split"
+
+If no milestone items this week: skip this section entirely (don't show
+an empty section with a header).
+
+---
+
+### Section 2 — FEEDING (shown if any feeding tasks this week)
+
+Header row: 🌿 "Feeding" left + "[N] plants this week" DM Sans 400 11px sage right.
+DM Sans 600 11px `#7a9e7e` uppercase. Margin-top 18px.
+
+Each feeding task as a card row:
+```
+┌────────────────────────────────────────────────────────────┐
+│  Oriental Poppy                               Thursday      │
+│  Feed with 10-10-10                           10-10-10 pill │
+│  30g per plant · scratch into soil around drip line        │
+└────────────────────────────────────────────────────────────┘
+```
+
+Row layout: white `#faf6ef`, 1px border `#e0d8cc`, 12px radius, 12px padding.
+Margin-bottom 7px.
+
+Line 1: plant name DM Sans 500 13px forest left + day name DM Sans 400 11px sage right
+Line 2: task title DM Sans 500 13px `#1c3a28` left + NPK badge right
+  NPK badge: amber-light `#fdf2dc` bg, amber `#c97d1a` text, 9px DM Sans 600,
+  fully rounded, 3px 9px padding
+Line 3 (if amount/method available): DM Sans 400 11px sage, line-height 1.4
+
+Below all feeding cards, if any product needed that's not on shopping list:
+"🛒 Add to shopping list →" terracotta text link.
+Tapping adds all this week's fertilizer products to the shopping list.
+
+---
+
+### Section 3 — PRUNING & CARE (shown if any pruning tasks this week)
+
+Header: ✂️ "Pruning & care" + "[N] tasks"
+DM Sans 600 11px `#7a9e7e` uppercase. Margin-top 18px.
+
+Each task row: same card style as feeding.
+
+Line 1: plant name + day
+Line 2: specific task name (from schedule pruning.task field)
+  e.g. "Deadhead spent flowers" / "Pinch suckers" / "Light cutback after bloom"
+Line 3: rationale (from schedule pruning.rationale — 1 sentence max)
+  DM Sans 400 11px sage
+
+---
+
+### Section 4 — SEASONAL TASKS (other important one-offs)
+
+Header: 📅 "Seasonal tasks"
+DM Sans 600 11px `#7a9e7e` uppercase. Margin-top 18px.
+
+Tasks from seasonal_tasks where icon_type is not 'water' and not 'feed' and
+not 'prune'. Things like: protect, plant, inspect, harvest, photo.
+
+Each as a simple row (not a full card — these are lighter items):
+- Icon emoji (from icon_type mapping)
+- Task description DM Sans 400 13px forest
+- Plant name DM Sans 400 11px sage
+- Day/timing DM Sans 400 10px sage right-aligned
+
+---
+
+### Section 5 — WATERING (always last, collapsed to a summary)
+
+Watering is demoted to a summary at the bottom. Bailey knows to water
+her plants — she doesn't need the calendar to make this the headline.
+
+Header: 💧 "Watering" + "[N] plants need water this week"
+DM Sans 600 11px `#7a9e7e` uppercase. Margin-top 18px.
+
+Instead of the full plant-day grid as default, show a collapsed summary:
+
+```
+💧 Watering — 6 plants this week
+   Most plants: Tue, Fri · Oriental Poppy: Wed, Sat
+   Check soil first — skip if still moist 5cm down.
+```
+
+DM Sans 400 12px sage, line-height 1.6.
+
+"Show watering schedule →" text link in sage below the summary.
+Tapping expands the full plant-day grid (same grid as before, now optional).
+
+The grid should only show days when watering is actually due per plant,
+distributed properly after Fix 2 above — not all on the same day.
+
+---
+
+### Empty state — if no tasks at all this week
+
+Centred, sage italic Cormorant Garamond:
+"Your garden is all caught up this week 🌱"
+DM Sans 400 12px sage below: "Check back soon — tasks will appear here as they come due."
+
+---
+
+### "Show next week →" link
+
+Keep this at the bottom. Tapping reveals next week in the same format,
+stacked below the current week. A second tap reveals the week after.
+Maximum 4 weeks visible at once.
+
+---
+
+## VERIFICATION CHECKLIST
+
+### Unnamed plants
+- [ ] No plant rows show "Plant" without a real name
+- [ ] All plants have a proper common_name and nickname
+- [ ] New plants added without a name get a fallback, not "Plant"
+
+### Watering distribution
+- [ ] Watering days are spread across the week — not all on Saturday
+- [ ] Different plants water on different days based on their frequency
+- [ ] Plants with 3-day frequency show 2-3 watering days in the week
+- [ ] Plants with 7-day frequency show 1 watering day in the week
+
+### Weekly calendar sections
+- [ ] "This week in your garden" appears first if milestones exist
+- [ ] Milestone items are garden-level descriptions, not "Water [plant]"
+- [ ] "Feeding" section shows NPK badge and quantity per plant
+- [ ] "Pruning & care" section shows specific task names and rationale
+- [ ] "Seasonal tasks" section shows non-watering, non-feeding tasks
+- [ ] "Watering" is the LAST section, shown as collapsed summary
+- [ ] Watering summary shows plant count and distribution in one sentence
+- [ ] "Show watering schedule →" expands the full grid
+- [ ] Feeding tasks have "Add to shopping list →" link
+- [ ] Empty state shows when no tasks exist for the week
+- [ ] "Show next week →" reveals next week in same format

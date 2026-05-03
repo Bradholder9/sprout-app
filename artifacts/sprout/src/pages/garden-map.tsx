@@ -584,6 +584,7 @@ function SketchCanvas({
   const [pendingRemoveId, setPendingRemoveId] = useState<number | null>(null);
   const [showClearConfirm, setShowClearConfirm] = useState(false);
   const [drawCursor, setDrawCursor]   = useState<{x:number;y:number}|null>(null);
+  const [localDragPos, setLocalDragPos] = useState<{id: number; x: number; y: number} | null>(null);
 
   const canvasRef       = useRef<HTMLDivElement>(null);
   const strokeCanvasRef = useRef<HTMLCanvasElement>(null);
@@ -781,11 +782,16 @@ function SketchCanvas({
     const rect = canvasRef.current.getBoundingClientRect();
     const newX = Math.max(2, Math.min(98, dr.startX + pct(e.clientX - dr.startCX, rect.width)));
     const newY = Math.max(2, Math.min(98, dr.startY + pct(e.clientY - dr.startCY, rect.height)));
-    onMovePlant(dr.id as number, Math.round(newX), Math.round(newY));
+    setLocalDragPos({ id: dr.id as number, x: newX, y: newY });
   };
 
   const onPlantDotUp = () => {
     clearTimeout(lpTimer.current);
+    const dr = dragRef.current;
+    if (dr?.type === "plant" && localDragPos) {
+      onMovePlant(dr.id as number, Math.round(localDragPos.x), Math.round(localDragPos.y));
+    }
+    setLocalDragPos(null);
     dragRef.current = null;
   };
 
@@ -929,13 +935,16 @@ function SketchCanvas({
           const plant = allPlants.find(p => p.id === pos.plantId);
           const health = plant ? getHealth(plant) : "green";
           const showRemove = pendingRemoveId === pos.id;
+          const isDragging = localDragPos?.id === pos.id;
+          const displayX = isDragging ? localDragPos!.x : pos.xPercent;
+          const displayY = isDragging ? localDragPos!.y : pos.yPercent;
 
           return (
             <div
               key={pos.id}
               style={{
-                position:"absolute", left:`${pos.xPercent}%`, top:`${pos.yPercent}%`,
-                transform:"translate(-50%,-50%)", touchAction:"none", zIndex: 10,
+                position:"absolute", left:`${displayX}%`, top:`${displayY}%`,
+                transform:"translate(-50%,-50%)", touchAction:"none", zIndex: isDragging ? 20 : 10,
                 pointerEvents: canvasMode === "draw" ? "none" : "auto",
               }}
               onPointerDown={e => onPlantDotDown(e, pos)}
@@ -1092,6 +1101,7 @@ function PhotoCanvas({
   const [taskSheet, setTaskSheet]         = useState<TaskSheetInfo | null>(null);
   const [pendingRemoveId, setPendingRemoveId] = useState<number | null>(null);
   const [isUploading, setIsUploading]     = useState(false);
+  const [localDragPos, setLocalDragPos]   = useState<{id: number; x: number; y: number} | null>(null);
 
   const canvasRef   = useRef<HTMLDivElement>(null);
   const dragRef     = useRef<{ positionId: number; startCX: number; startCY: number; startX: number; startY: number } | null>(null);
@@ -1142,10 +1152,18 @@ function PhotoCanvas({
     const rect = canvasRef.current.getBoundingClientRect();
     const newX = Math.max(2, Math.min(98, dr.startX + pct(e.clientX - dr.startCX, rect.width)));
     const newY = Math.max(2, Math.min(98, dr.startY + pct(e.clientY - dr.startCY, rect.height)));
-    onMovePlant(dr.positionId, Math.round(newX), Math.round(newY));
+    setLocalDragPos({ id: dr.positionId, x: newX, y: newY });
   };
 
-  const onPlantDotUp = () => { clearTimeout(lpTimer.current); dragRef.current = null; };
+  const onPlantDotUp = () => {
+    clearTimeout(lpTimer.current);
+    const dr = dragRef.current;
+    if (dr && localDragPos) {
+      onMovePlant(dr.positionId, Math.round(localDragPos.x), Math.round(localDragPos.y));
+    }
+    setLocalDragPos(null);
+    dragRef.current = null;
+  };
 
   const onPlantDotTap = (pos: ZonePosition) => {
     const plant = allPlants.find(p => p.id === pos.plantId);
@@ -1278,9 +1296,12 @@ function PhotoCanvas({
           const plant  = allPlants.find(p => p.id === pos.plantId);
           const health = plant ? getHealth(plant) : "green";
           const showRemove = pendingRemoveId === pos.id;
+          const isDragging = localDragPos?.id === pos.id;
+          const displayX = isDragging ? localDragPos!.x : pos.xPercent;
+          const displayY = isDragging ? localDragPos!.y : pos.yPercent;
           return (
             <div key={pos.id}
-              style={{ position:"absolute", left:`${pos.xPercent}%`, top:`${pos.yPercent}%`, transform:"translate(-50%,-50%)", touchAction:"none", zIndex:10 }}
+              style={{ position:"absolute", left:`${displayX}%`, top:`${displayY}%`, transform:"translate(-50%,-50%)", touchAction:"none", zIndex: isDragging ? 20 : 10 }}
               onPointerDown={e => onPlantDotDown(e, pos)}
               onClick={() => onPlantDotTap(pos)}
             >
