@@ -1,0 +1,26 @@
+kind = "mobile"
+previewPath = "/sprout-mobile/"
+title = "Sprout Mobile"
+version = "1.0.0"
+id = "artifacts/sprout-mobile"
+router = "expo-domain"
+
+[[integratedSkills]]
+name = "expo"
+version = "1.0.0"
+
+[[services]]
+name = "expo"
+paths = [ "/sprout-mobile/" ]
+localPort = 19971
+
+[services.development]
+run = "pnpm --filter @workspace/sprout-mobile run dev"
+
+[services.production]
+build = [ "pnpm", "--filter", "@workspace/sprout-mobile", "run", "build" ]
+run = [ "pnpm", "--filter", "@workspace/sprout-mobile", "run", "serve" ]
+
+[services.env]
+PORT = "19971"
+BASE_PATH = "/sprout-mobile/"

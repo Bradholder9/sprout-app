@@ -1,0 +1,8 @@
+uploads = []
+outputs = []
+
+[[generated]]
+id = "kNjIPXMIh1xKhdCSIWOw5"
+uri = "file://artifacts/sprout-mobile/assets/images/icon.png"
+type = "image"
+title = "sprout app icon"

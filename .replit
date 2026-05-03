@@ -23,6 +23,7 @@ timeoutMs = 20000
 
 [userenv.shared]
 VITE_CLERK_PUBLISHABLE_KEY = "pk_test_aW50ZWdyYWwtc2F3Zmx5LTEuY2xlcmsuYWNjb3VudHMuZGV2JA"
+EXPO_PUBLIC_CLERK_PUBLISHABLE_KEY = "pk_test_aW50ZWdyYWwtc2F3Zmx5LTEuY2xlcmsuYWNjb3VudHMuZGV2JA"
 
 [[ports]]
 localPort = 8080
@@ -43,6 +44,10 @@ externalPort = 4200
 [[ports]]
 localPort = 8084
 externalPort = 5000
+
+[[ports]]
+localPort = 19971
+externalPort = 6000
 
 [[ports]]
 localPort = 20739
