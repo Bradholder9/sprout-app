@@ -32,10 +32,13 @@ interface BedShape {
   label: string;
   color: "sage" | "terracotta" | "amber" | "forest";
 }
-interface SketchData { shapes: BedShape[] }
+interface SketchStroke { points: Array<{ x: number; y: number }> }
+interface SketchData { shapes: BedShape[]; strokes?: SketchStroke[] }
 
 interface ZonePosition {
+  id: number;
   plantId: number;
+  instanceNumber: number;
   xPercent: number;
   yPercent: number;
   plant: { id: number; commonName: string; nickname: string | null; displayPhotoUrl: string | null } | null;
@@ -69,9 +72,12 @@ const HEALTH_COLORS = { green:"#4caf50", amber:"#ff9800", red:"#f44336" };
 
 const uid = () => Math.random().toString(36).slice(2, 8);
 
-function parseSketch(raw: string | null | undefined): BedShape[] {
-  try { return raw ? (JSON.parse(raw) as SketchData).shapes ?? [] : []; }
-  catch { return []; }
+function parseSketch(raw: string | null | undefined): { shapes: BedShape[]; strokes: SketchStroke[] } {
+  try {
+    const data = (raw ? JSON.parse(raw) : {}) as SketchData;
+    return { shapes: data.shapes ?? [], strokes: data.strokes ?? [] };
+  }
+  catch { return { shapes: [], strokes: [] }; }
 }
 
 function getSeasonalBg(): string {
@@ -258,7 +264,7 @@ function ZoneWizard({ onComplete, onCancel }: {
   onComplete: (name: string, canvasType: string, facing: string) => void;
   onCancel: () => void;
 }) {
-  const [step, setStep]     = useState<1|2|3>(1);
+  const [step, setStep]     = useState<"1"|"2"|"paper"|"3">("1");
   const [name, setName]     = useState("");
   const [canvas, setCanvas] = useState("sketch");
   const [facing, setFacing] = useState("mixed");
@@ -273,7 +279,7 @@ function ZoneWizard({ onComplete, onCancel }: {
         {/* Handle */}
         <div className="w-9 h-1 bg-[#e0d8cc] rounded-full mx-auto mb-5" />
 
-        {step === 1 && (
+        {step === "1" && (
           <>
             <p className="font-serif font-semibold text-[20px] text-forest mb-1">What do you call this area?</p>
             <p className="font-sans text-[14px] text-sage mb-4">You can have multiple zones — one per bed, area, or space.</p>
@@ -297,7 +303,7 @@ function ZoneWizard({ onComplete, onCancel }: {
             </div>
             <button
               disabled={!name.trim()}
-              onClick={() => setStep(2)}
+              onClick={() => setStep("2")}
               className="w-full py-3.5 rounded-2xl font-sans text-[15px] font-semibold text-cream transition-opacity"
               style={{ background: name.trim() ? "#c4622d" : "#e0d8cc" }}
             >
@@ -306,7 +312,7 @@ function ZoneWizard({ onComplete, onCancel }: {
           </>
         )}
 
-        {step === 2 && (
+        {step === "2" && (
           <>
             <p className="font-serif font-semibold text-[20px] text-forest mb-1">
               How should we map your {name}?
@@ -315,20 +321,20 @@ function ZoneWizard({ onComplete, onCancel }: {
 
             {/* Recommended large card */}
             <button
-              onClick={() => { setCanvas("sketch"); setStep(3); }}
+              onClick={() => { setCanvas("sketch"); setStep("3"); }}
               className="relative w-full flex items-center gap-3 px-4 mb-2 rounded-xl border-[1.5px] border-forest text-left active:opacity-80"
               style={{ background:"#e4ede5", height:"90px" }}
             >
               <span className="text-[22px]">✏️</span>
               <div className="flex-1">
                 <p className="font-sans font-semibold text-[14px] text-forest">Draw a simple map</p>
-                <p className="font-sans text-[11px] text-sage leading-snug">Place bed shapes on a blank canvas. Works for any garden — even with tree cover or if your garden is new.</p>
+                <p className="font-sans text-[11px] text-sage leading-snug">Place bed shapes and draw freehand. Works for any garden — even with tree cover or if your garden is new.</p>
               </div>
               <span className="absolute top-2 right-2 px-1.5 py-0.5 rounded-full bg-forest text-cream font-sans text-[9px]">Recommended</span>
             </button>
 
             <button
-              onClick={() => { setCanvas("photo"); setStep(3); }}
+              onClick={() => { setCanvas("photo"); setStep("3"); }}
               className="w-full flex items-center gap-3 px-4 mb-1 rounded-xl border border-[#e0d8cc] bg-white text-left active:opacity-80"
               style={{ height:"72px" }}
             >
@@ -343,7 +349,19 @@ function ZoneWizard({ onComplete, onCancel }: {
             </p>
 
             <button
-              onClick={() => { setCanvas("plan"); setStep(3); }}
+              onClick={() => { setCanvas("paper_sketch"); setStep("paper"); }}
+              className="w-full flex items-center gap-3 px-4 mb-2 rounded-xl border border-[#e0d8cc] bg-white text-left active:opacity-80"
+              style={{ height:"72px" }}
+            >
+              <span className="text-[18px]">📄</span>
+              <div>
+                <p className="font-sans font-medium text-[13px] text-forest">Draw on paper and photograph it</p>
+                <p className="font-sans text-[11px] text-sage leading-snug">Sketch your garden on paper, then take a photo of it. Often the easiest way to capture an irregular layout.</p>
+              </div>
+            </button>
+
+            <button
+              onClick={() => { setCanvas("plan"); setStep("3"); }}
               className="w-full flex items-center gap-3 px-4 mb-3 rounded-xl border border-[#e0d8cc] bg-white text-left active:opacity-80"
               style={{ height:"72px" }}
             >
@@ -354,13 +372,36 @@ function ZoneWizard({ onComplete, onCancel }: {
               </div>
             </button>
 
-            <button onClick={() => { setCanvas("none"); setStep(3); }} className="w-full text-center py-2">
+            <button onClick={() => { setCanvas("none"); setStep("3"); }} className="w-full text-center py-2">
               <span className="font-sans text-[12px] text-sage">Skip the map — just assign plants to this zone →</span>
             </button>
           </>
         )}
 
-        {step === 3 && (
+        {step === "paper" && (
+          <>
+            <p className="font-serif font-semibold text-[20px] text-forest mb-2">Sketch your garden first</p>
+            <p className="font-sans text-[14px] text-sage mb-5 leading-relaxed">
+              Draw your garden on any paper — rough is fine. Mark where your beds are, paths, the house edge, any structures. Then come back and photograph it.
+            </p>
+            {/* Illustration */}
+            <div className="w-full rounded-2xl bg-[#f0ece5] border border-[#e0d8cc] flex flex-col items-center justify-center py-8 mb-5 gap-2">
+              <span className="text-[48px]">📝</span>
+              <p className="font-sans text-[11px] text-sage italic">Any paper works — the rougher the better</p>
+            </div>
+            <button
+              onClick={() => setStep("3")}
+              className="w-full py-3.5 rounded-2xl bg-terracotta font-sans text-[15px] font-semibold text-cream mb-3"
+            >
+              I've drawn it — take a photo →
+            </button>
+            <button onClick={() => setStep("3")} className="w-full text-center py-2">
+              <span className="font-sans text-[12px] text-sage">Take photo later →</span>
+            </button>
+          </>
+        )}
+
+        {step === "3" && (
           <>
             <p className="font-serif font-semibold text-[20px] text-forest mb-1">
               Which direction does {name} face?
@@ -521,29 +562,32 @@ function ShapeIcon({ type }: { type: BedShape["type"] }) {
 // ── Sketch Canvas ──────────────────────────────────────────────────────────────
 
 function SketchCanvas({
-  zone, allPlants, onSaveSketch, onPlacePlant, onMovePlant, onRemovePlant, onDuplicatePlant, lat, lon,
+  zone, allPlants, onSaveSketch, onPlacePlant, onMovePlant, onRemovePlant, lat, lon,
 }: {
   zone: GardenZone & { positions: ZonePosition[] };
   allPlants: Plant[];
   onSaveSketch: (data: string) => void;
   onPlacePlant: (plantId: number, x: number, y: number) => void;
-  onMovePlant: (plantId: number, x: number, y: number) => void;
-  onRemovePlant: (plantId: number) => void;
-  onDuplicatePlant?: (plant: Plant) => void;
+  onMovePlant: (positionId: number, x: number, y: number) => void;
+  onRemovePlant: (positionId: number) => void;
   lat?: number;
   lon?: number;
 }) {
-  const [shapes, setShapes]             = useState<BedShape[]>(() => parseSketch(zone.sketchData));
-  const [selectedId, setSelectedId]     = useState<string | null>(null);
-  const [editMode, setEditMode]         = useState(false);
-  const [ghostPlant, setGhostPlant]     = useState<GhostPlant | null>(null);
-  const [taskSheet, setTaskSheet]       = useState<TaskSheetInfo | null>(null);
-  const [bouncing, setBouncing]         = useState(false);
-  const [trayMapped, setTrayMapped]     = useState(false);
+  const parsed = parseSketch(zone.sketchData);
+  const [shapes, setShapes]           = useState<BedShape[]>(parsed.shapes);
+  const [strokes, setStrokes]         = useState<SketchStroke[]>(parsed.strokes);
+  const [currentStroke, setCurrentStroke] = useState<Array<{x:number;y:number}>>([]);
+  const [canvasMode, setCanvasMode]   = useState<"draw"|"place">("place");
+  const [selectedId, setSelectedId]   = useState<string | null>(null);
+  const [ghostPlant, setGhostPlant]   = useState<GhostPlant | null>(null);
+  const [taskSheet, setTaskSheet]     = useState<TaskSheetInfo | null>(null);
   const [pendingRemoveId, setPendingRemoveId] = useState<number | null>(null);
+  const [showClearConfirm, setShowClearConfirm] = useState(false);
+  const [drawCursor, setDrawCursor]   = useState<{x:number;y:number}|null>(null);
 
-  const canvasRef   = useRef<HTMLDivElement>(null);
-  const dragRef     = useRef<{
+  const canvasRef       = useRef<HTMLDivElement>(null);
+  const strokeCanvasRef = useRef<HTMLCanvasElement>(null);
+  const dragRef         = useRef<{
     type: "shape" | "resize" | "plant";
     id: string | number;
     handle?: string;
@@ -551,35 +595,33 @@ function SketchCanvas({
     startX: number; startY: number;
     startW?: number; startH?: number;
   } | null>(null);
-  const lpTimer     = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
-  const ghostStart  = useRef<{ x: number; y: number; plant: Plant; dragging: boolean } | null>(null);
-  const saveTimer   = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+  const lpTimer    = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+  const ghostStart = useRef<{ x: number; y: number; plant: Plant; dragging: boolean } | null>(null);
+  const saveTimer  = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
 
   const positions = zone.positions as ZonePosition[];
-  const seenSketch = new Set<number>();
-  const dedupedPositions = positions.filter(pos => {
-    if (seenSketch.has(pos.plantId)) return false;
-    seenSketch.add(pos.plantId);
-    return true;
-  });
-  const placedPlantIds = new Set(dedupedPositions.map(p => p.plantId));
   const canvasH = 400;
-
   const seasonBg = getSeasonalBg();
   const gridBg = `linear-gradient(to right, rgba(28,58,40,0.1) 1px, transparent 1px), linear-gradient(to bottom, rgba(28,58,40,0.1) 1px, transparent 1px), ${seasonBg}`;
 
-  // Debounced sketch save
-  const triggerSave = useCallback((next: BedShape[]) => {
+  // Instance count per plant (for instance number badges)
+  const instanceCountByPlant = positions.reduce<Record<number, number>>((acc, pos) => {
+    acc[pos.plantId] = (acc[pos.plantId] ?? 0) + 1;
+    return acc;
+  }, {});
+
+  // Debounced sketch save — includes both shapes and strokes
+  const triggerSave = useCallback((nextShapes: BedShape[], nextStrokes: SketchStroke[]) => {
     clearTimeout(saveTimer.current);
     saveTimer.current = setTimeout(() => {
-      onSaveSketch(JSON.stringify({ shapes: next }));
+      onSaveSketch(JSON.stringify({ shapes: nextShapes, strokes: nextStrokes }));
     }, 900);
   }, [onSaveSketch]);
 
   const mutateShapes = (updater: (prev: BedShape[]) => BedShape[]) => {
     setShapes(prev => {
       const next = updater(prev);
-      triggerSave(next);
+      triggerSave(next, strokes);
       return next;
     });
   };
@@ -595,34 +637,90 @@ function SketchCanvas({
     setSelectedId(shape.id);
   };
 
-  // Pointer helpers for canvas coordinate conversion
   const pct = (px: number, dim: number) => (px / dim) * 100;
+
+  // ── Stroke canvas rendering ──────────────────────────────────────────────────
+  useEffect(() => {
+    const canvas = strokeCanvasRef.current;
+    const container = canvasRef.current;
+    if (!canvas || !container) return;
+    canvas.width = container.clientWidth;
+    canvas.height = container.clientHeight;
+    const ctx = canvas.getContext("2d");
+    if (!ctx) return;
+    ctx.clearRect(0, 0, canvas.width, canvas.height);
+    const renderPts = (pts: Array<{x:number;y:number}>) => {
+      if (pts.length < 2) return;
+      const cw = canvas.width, ch = canvas.height;
+      ctx.beginPath();
+      ctx.moveTo(pts[0].x/100*cw, pts[0].y/100*ch);
+      for (let i = 1; i < pts.length - 1; i++) {
+        const midX = ((pts[i].x + pts[i+1].x)/2)/100*cw;
+        const midY = ((pts[i].y + pts[i+1].y)/2)/100*ch;
+        ctx.quadraticCurveTo(pts[i].x/100*cw, pts[i].y/100*ch, midX, midY);
+      }
+      const last = pts[pts.length-1];
+      ctx.lineTo(last.x/100*cw, last.y/100*ch);
+      ctx.strokeStyle = "#1c3a28";
+      ctx.lineWidth = 2;
+      ctx.lineCap = "round";
+      ctx.lineJoin = "round";
+      ctx.stroke();
+    };
+    strokes.forEach(s => renderPts(s.points));
+    if (currentStroke.length > 1) renderPts(currentStroke);
+  }, [strokes, currentStroke]);
+
+  // Sync shapes + strokes when zone changes
+  useEffect(() => {
+    const p = parseSketch(zone.sketchData);
+    setShapes(p.shapes);
+    setStrokes(p.strokes);
+  }, [zone.id]);
 
   // ── Shape pointer events ────────────────────────────────────────────────────
 
   const onShapeDown = (e: React.PointerEvent, shape: BedShape) => {
-    if (!editMode) return;
+    if (canvasMode !== "place") return;
     e.stopPropagation();
     if (selectedId !== shape.id) { setSelectedId(shape.id); return; }
-    const rect = canvasRef.current!.getBoundingClientRect();
     dragRef.current = { type: "shape", id: shape.id, startCX: e.clientX, startCY: e.clientY, startX: shape.x, startY: shape.y };
     (e.currentTarget as Element).setPointerCapture(e.pointerId);
   };
 
   const onHandleDown = (e: React.PointerEvent, shape: BedShape, handle: string) => {
-    if (!editMode) return;
+    if (canvasMode !== "place") return;
     e.stopPropagation();
     dragRef.current = { type: "resize", id: shape.id, handle, startCX: e.clientX, startCY: e.clientY, startX: shape.x, startY: shape.y, startW: shape.w, startH: shape.h };
     (e.currentTarget as Element).setPointerCapture(e.pointerId);
   };
 
+  const onCanvasPointerDown = (e: React.PointerEvent) => {
+    if (canvasMode !== "draw") return;
+    e.stopPropagation();
+    const rect = canvasRef.current!.getBoundingClientRect();
+    const px = e.clientX - rect.left;
+    const py = e.clientY - rect.top;
+    setCurrentStroke([{ x: (px/rect.width)*100, y: (py/rect.height)*100 }]);
+    setDrawCursor({ x: px, y: py });
+    (e.currentTarget as Element).setPointerCapture(e.pointerId);
+  };
+
   const onPointerMove = (e: React.PointerEvent) => {
+    if (canvasMode === "draw") {
+      if (!currentStroke.length) return;
+      const rect = canvasRef.current!.getBoundingClientRect();
+      const px = e.clientX - rect.left;
+      const py = e.clientY - rect.top;
+      setCurrentStroke(prev => [...prev, { x: (px/rect.width)*100, y: (py/rect.height)*100 }]);
+      setDrawCursor({ x: px, y: py });
+      return;
+    }
     const dr = dragRef.current;
     if (!dr || !canvasRef.current) return;
     const rect = canvasRef.current.getBoundingClientRect();
     const dx = pct(e.clientX - dr.startCX, rect.width);
     const dy = pct(e.clientY - dr.startCY, rect.height);
-
     if (dr.type === "shape") {
       mutateShapes(prev => prev.map(s => s.id === dr.id
         ? { ...s, x: Math.max(0, Math.min(100 - s.w, dr.startX + dx)), y: Math.max(0, Math.min(100 - s.h, dr.startY + dy)) }
@@ -638,29 +736,41 @@ function SketchCanvas({
         if (handle.includes("t")) { y = dr.startY + dy; h = Math.max(8, dr.startH! - dy); }
         return { ...s, x, y, w, h };
       }));
-    } else if (dr.type === "plant") {
-      // Plant moves handled by ghost overlay via window listeners
     }
   };
 
-  const onPointerUp = (e: React.PointerEvent) => {
+  const onPointerUp = () => {
+    if (canvasMode === "draw") {
+      if (currentStroke.length >= 2) {
+        const newStrokes = [...strokes, { points: currentStroke }];
+        setStrokes(newStrokes);
+        triggerSave(shapes, newStrokes);
+      }
+      setCurrentStroke([]);
+      setDrawCursor(null);
+      return;
+    }
     dragRef.current = null;
   };
 
   const onCanvasClick = (e: React.MouseEvent) => {
-    if (editMode) { setSelectedId(null); setPendingRemoveId(null); }
+    if (canvasMode === "place") { setSelectedId(null); setPendingRemoveId(null); }
+  };
+
+  const undoLastStroke = () => {
+    const next = strokes.slice(0, -1);
+    setStrokes(next);
+    triggerSave(shapes, next);
   };
 
   // ── Plant dot pointer events ────────────────────────────────────────────────
 
   const onPlantDotDown = (e: React.PointerEvent, pos: ZonePosition) => {
     e.stopPropagation();
-    if (!editMode) return;
-    const rect = canvasRef.current!.getBoundingClientRect();
-    dragRef.current = { type: "plant", id: pos.plantId, startCX: e.clientX, startCY: e.clientY, startX: pos.xPercent, startY: pos.yPercent };
+    if (canvasMode !== "place") return;
+    dragRef.current = { type: "plant", id: pos.id, startCX: e.clientX, startCY: e.clientY, startX: pos.xPercent, startY: pos.yPercent };
     (e.currentTarget as Element).setPointerCapture(e.pointerId);
-    // Show remove button after 300ms hold without move
-    lpTimer.current = setTimeout(() => setPendingRemoveId(pos.plantId), 300);
+    lpTimer.current = setTimeout(() => setPendingRemoveId(pos.id), 300);
   };
 
   const onPlantDotMove = (e: React.PointerEvent) => {
@@ -674,13 +784,12 @@ function SketchCanvas({
     onMovePlant(dr.id as number, Math.round(newX), Math.round(newY));
   };
 
-  const onPlantDotUp = (e: React.PointerEvent, pos: ZonePosition) => {
+  const onPlantDotUp = () => {
     clearTimeout(lpTimer.current);
     dragRef.current = null;
   };
 
   const onPlantDotTap = (pos: ZonePosition) => {
-    if (editMode) return;
     const plant = allPlants.find(p => p.id === pos.plantId);
     const tasks = plant?.nextTask ? [{ type: plant.nextTask.taskType, title: plant.nextTask.taskTitle }] : [];
     setTaskSheet({ plantId: pos.plantId, name: pos.plant?.nickname ?? pos.plant?.commonName ?? "Plant", photo: pos.plant?.displayPhotoUrl ?? null, tasks });
@@ -715,55 +824,64 @@ function SketchCanvas({
         const x = Math.max(2, Math.min(98, Math.round(pct(e.clientX - rect.left, rect.width))));
         const y = Math.max(2, Math.min(98, Math.round(pct(e.clientY - rect.top, rect.height))));
         onPlacePlant(gs.plant.id, x, y);
-        const newCount = placedPlantIds.size + (placedPlantIds.has(gs.plant.id) ? 0 : 1);
-        if (newCount >= allPlants.length && allPlants.length > 0) {
-          setBouncing(true);
-          setTimeout(() => setBouncing(false), 600 + allPlants.length * 60);
-          setTrayMapped(true);
-        }
-      } else if (placedPlantIds.has(gs.plant.id)) {
-        onRemovePlant(gs.plant.id);
       }
     }
     setGhostPlant(null);
   };
 
-  // Sync shapes when zone changes
-  useEffect(() => { setShapes(parseSketch(zone.sketchData)); }, [zone.id]);
-
   return (
     <div className="flex flex-col">
-      {/* Edit/Done toggle */}
-      <div className="flex justify-end px-3 py-2">
-        <button
-          onClick={() => { setEditMode(e => !e); setSelectedId(null); }}
-          className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg font-sans text-[12px] font-medium"
-          style={{ background: editMode ? "#1a3a2a" : "#e4ede5", color: editMode ? "#f5f0e8" : "#1a3a2a" }}
-        >
-          {editMode ? <><Check size={12} /> Done</> : <><Pencil size={12} /> Edit</>}
-        </button>
+      {/* Mode toggle + undo/clear */}
+      <div className="flex items-center justify-between px-3 py-2">
+        <div className="flex gap-1.5">
+          {(["draw","place"] as const).map(mode => (
+            <button key={mode}
+              onClick={() => { setCanvasMode(mode); setSelectedId(null); setPendingRemoveId(null); }}
+              className="px-3 py-1.5 rounded-full font-sans text-[12px] font-medium transition-colors"
+              style={canvasMode === mode
+                ? { background:"#1a3a2a", color:"#f5f0e8" }
+                : { background:"#f4ede0", color:"#8aab8c", border:"1px solid #e0d8cc" }}>
+              {mode === "draw" ? "✏️ Draw" : "🌱 Place plants"}
+            </button>
+          ))}
+        </div>
+        {canvasMode === "draw" && (
+          <div className="flex gap-3">
+            <button onClick={undoLastStroke} disabled={strokes.length === 0}
+              className="font-sans text-[12px] text-sage transition-opacity"
+              style={{ opacity: strokes.length === 0 ? 0.35 : 1 }}>← Undo</button>
+            <button onClick={() => setShowClearConfirm(true)} disabled={strokes.length === 0}
+              className="font-sans text-[12px] text-sage transition-opacity"
+              style={{ opacity: strokes.length === 0 ? 0.35 : 1 }}>Clear</button>
+          </div>
+        )}
       </div>
 
       {/* Canvas */}
       <div
         ref={canvasRef}
-        className="relative mx-3 rounded-2xl overflow-hidden cursor-default select-none"
-        style={{ height: canvasH, background: gridBg, backgroundSize: "24px 24px", touchAction: "none" }}
+        className="relative mx-3 rounded-2xl overflow-hidden select-none"
+        style={{ height: canvasH, background: gridBg, backgroundSize: "24px 24px", touchAction: "none",
+          cursor: canvasMode === "draw" ? "crosshair" : "default" }}
         onClick={onCanvasClick}
+        onPointerDown={onCanvasPointerDown}
         onPointerMove={onPointerMove}
         onPointerUp={onPointerUp}
       >
+        {/* Freehand stroke canvas */}
+        <canvas ref={strokeCanvasRef} style={{ position:"absolute", inset:0, width:"100%", height:"100%", zIndex:1, pointerEvents:"none" }} />
+
         {/* Bed shapes */}
-        {shapes.map((shape, idx) => {
+        {shapes.map(shape => {
           const col = BED_COLORS[shape.color];
-          const isSelected = selectedId === shape.id && editMode;
+          const isSelected = selectedId === shape.id && canvasMode === "place";
           const borderR = shape.type === "oval" ? "50%" : shape.type === "thin_rect" ? "6px" : "10px";
           const clipPath = shape.type === "corner" ? "polygon(0% 0%, 60% 0%, 60% 45%, 100% 45%, 100% 100%, 0% 100%)" : undefined;
 
           return (
-            <div key={shape.id} style={{ position:"absolute", left:`${shape.x}%`, top:`${shape.y}%`, width:`${shape.w}%`, height:`${shape.h}%`, touchAction:"none" }}>
+            <div key={shape.id} style={{ position:"absolute", left:`${shape.x}%`, top:`${shape.y}%`, width:`${shape.w}%`, height:`${shape.h}%`, touchAction:"none", zIndex:2, pointerEvents: canvasMode === "draw" ? "none" : "auto" }}>
               <div
-                style={{ position:"absolute", inset:0, background: col.fill, border:`1.5px solid ${col.border}`, borderRadius: borderR, clipPath, cursor: editMode ? "grab" : "default" }}
+                style={{ position:"absolute", inset:0, background: col.fill, border:`1.5px solid ${col.border}`, borderRadius: borderR, clipPath, cursor: canvasMode === "place" ? "grab" : "default" }}
                 onPointerDown={e => onShapeDown(e, shape)}
               >
                 {shape.label && (
@@ -807,28 +925,28 @@ function SketchCanvas({
         })}
 
         {/* Plant dots on canvas */}
-        {dedupedPositions.map((pos, idx) => {
+        {positions.map(pos => {
           const plant = allPlants.find(p => p.id === pos.plantId);
           const health = plant ? getHealth(plant) : "green";
-          const showRemove = pendingRemoveId === pos.plantId && editMode;
+          const showRemove = pendingRemoveId === pos.id;
 
           return (
             <div
-              key={pos.plantId}
+              key={pos.id}
               style={{
                 position:"absolute", left:`${pos.xPercent}%`, top:`${pos.yPercent}%`,
                 transform:"translate(-50%,-50%)", touchAction:"none", zIndex: 10,
-                animation: bouncing ? `bounce-plant 400ms ease-in-out ${idx * 60}ms both` : undefined,
+                pointerEvents: canvasMode === "draw" ? "none" : "auto",
               }}
               onPointerDown={e => onPlantDotDown(e, pos)}
               onPointerMove={onPlantDotMove}
-              onPointerUp={e => { onPlantDotUp(e, pos); }}
+              onPointerUp={onPlantDotUp}
               onClick={() => onPlantDotTap(pos)}
             >
               {showRemove && (
                 <button
                   className="absolute -top-2 -left-2 z-20 w-5 h-5 bg-red-500 rounded-full flex items-center justify-center"
-                  onClick={e => { e.stopPropagation(); onRemovePlant(pos.plantId); setPendingRemoveId(null); }}
+                  onClick={e => { e.stopPropagation(); onRemovePlant(pos.id); setPendingRemoveId(null); }}
                 >
                   <X size={10} className="text-white" />
                 </button>
@@ -843,6 +961,13 @@ function SketchCanvas({
               {/* Health dot */}
               <div className="absolute top-0 right-0 w-[10px] h-[10px] rounded-full border-[1.5px] border-white"
                 style={{ background: HEALTH_COLORS[health] }} />
+              {/* Instance badge — shown when 2+ of same plant in this zone */}
+              {instanceCountByPlant[pos.plantId] > 1 && (
+                <div className="absolute bottom-0 left-0 w-4 h-4 rounded-full border-[1.5px] border-white flex items-center justify-center"
+                  style={{ background:"#1a3a2a", transform:"translate(-20%, 20%)" }}>
+                  <span className="font-sans font-bold text-cream" style={{ fontSize:7 }}>{pos.instanceNumber}</span>
+                </div>
+              )}
               {/* Name label */}
               <div className="absolute top-full left-1/2 -translate-x-1/2 mt-0.5 px-1 py-0.5 rounded font-sans font-medium text-[9px] text-white whitespace-nowrap"
                 style={{ background:"rgba(28,58,40,0.75)", maxWidth:72, overflow:"hidden", textOverflow:"ellipsis" }}>
@@ -852,11 +977,17 @@ function SketchCanvas({
           );
         })}
 
+        {/* Draw cursor indicator */}
+        {canvasMode === "draw" && drawCursor && (
+          <div style={{ position:"absolute", left:drawCursor.x-6, top:drawCursor.y-6, width:12, height:12,
+            borderRadius:"50%", background:"rgba(28,58,40,0.4)", zIndex:20, pointerEvents:"none" }} />
+        )}
+
         {/* Live sun arrow */}
         {lat !== undefined && lon !== undefined && <LiveSunArrowOverlay lat={lat} lon={lon} />}
       </div>
 
-      {/* Bed shape toolbar (always visible for sketch canvas) */}
+      {/* Bed shape toolbar */}
       <div className="flex justify-center gap-2 px-3 py-3">
         {([
           { type:"rect" as const, label:"Raised bed" },
@@ -873,21 +1004,18 @@ function SketchCanvas({
         ))}
       </div>
 
-      {/* Plant tray — always visible */}
-      <div className="mx-3 mb-3 rounded-2xl border border-[#e0d8cc] bg-cream overflow-hidden" style={{ minHeight: 110 }}>
-        {allPlants.length === 0 ? (
-          <div className="h-[110px] flex items-center justify-center px-4 text-center">
-            <p className="font-sans text-[12px] text-sage">Add plants to your collection, then place them on the map</p>
-          </div>
-        ) : (
-          <div className="flex flex-col">
-            <p className="font-sans text-[11px] text-sage px-3 pt-2 pb-1">
-              Hold & drag to place · Drag back to remove
-            </p>
-            <div className="flex items-center gap-3 px-3 pb-3 overflow-x-auto scrollbar-hide" style={{ minHeight: 80 }}>
-              {allPlants.map(plant => {
-                const isPlaced = placedPlantIds.has(plant.id);
-                return (
+      {/* Plant tray — only visible in place mode */}
+      {canvasMode === "place" && (
+        <div className="mx-3 mb-3 rounded-2xl border border-[#e0d8cc] bg-cream overflow-hidden" style={{ minHeight: 110 }}>
+          {allPlants.length === 0 ? (
+            <div className="h-[110px] flex items-center justify-center px-4 text-center">
+              <p className="font-sans text-[12px] text-sage">Add plants to your collection, then place them on the map</p>
+            </div>
+          ) : (
+            <div className="flex flex-col">
+              <p className="font-sans text-[11px] text-sage px-3 pt-2 pb-1">Hold & drag to place in your garden</p>
+              <div className="flex items-center gap-3 px-3 pb-3 overflow-x-auto scrollbar-hide" style={{ minHeight: 80 }}>
+                {allPlants.map(plant => (
                   <div key={plant.id} className="shrink-0 flex flex-col items-center gap-1"
                     style={{ touchAction: "none" }}
                     onPointerDown={e => startTrayDrag(e, plant)}
@@ -895,26 +1023,22 @@ function SketchCanvas({
                     onPointerUp={onTrayPointerUp}
                     onPointerCancel={() => { ghostStart.current = null; setGhostPlant(null); }}
                   >
-                    <div className="relative w-11 h-11 rounded-full overflow-hidden border-2 border-white" style={{ boxShadow:"0 1px 4px rgba(0,0,0,0.15)", opacity: isPlaced ? 0.7 : 1 }}>
+                    <div className="w-11 h-11 rounded-full overflow-hidden border-2 border-white"
+                      style={{ boxShadow:"0 1px 4px rgba(0,0,0,0.15)" }}>
                       {plant.displayPhotoUrl
                         ? <img src={plant.displayPhotoUrl} alt="" className="w-full h-full object-cover" draggable={false} />
                         : <div className="w-full h-full bg-[#e4ede5] flex items-center justify-center text-[20px]">🌿</div>}
-                      {isPlaced && (
-                        <div className="absolute bottom-0 right-0 w-4 h-4 bg-[#4caf50] rounded-full flex items-center justify-center border border-white">
-                          <Check size={8} className="text-white" />
-                        </div>
-                      )}
                     </div>
                     <span className="font-sans text-[9px] text-sage text-center" style={{ maxWidth:48, overflow:"hidden", textOverflow:"ellipsis", whiteSpace:"nowrap" }}>
                       {(plant.nickname ?? plant.commonName).slice(0, 10)}
                     </span>
                   </div>
-                );
-              })}
+                ))}
+              </div>
             </div>
-          </div>
-        )}
-      </div>
+          )}
+        </div>
+      )}
 
       {/* Ghost plant overlay */}
       {ghostPlant && (
@@ -928,55 +1052,62 @@ function SketchCanvas({
       {/* Task sheet */}
       {taskSheet && <TaskSheet info={taskSheet} onClose={() => setTaskSheet(null)} />}
 
-      <style>{`
-        @keyframes bounce-plant {
-          0%   { transform: translate(-50%, -50%) scale(1); }
-          40%  { transform: translate(-50%, -50%) scale(1.15); }
-          70%  { transform: translate(-50%, -50%) scale(0.95); }
-          100% { transform: translate(-50%, -50%) scale(1); }
-        }
-      `}</style>
+      {/* Clear strokes confirm dialog */}
+      {showClearConfirm && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40"
+          onClick={() => setShowClearConfirm(false)}>
+          <div className="bg-[#faf6ef] rounded-2xl p-5 mx-6 max-w-[320px] w-full" onClick={e => e.stopPropagation()}>
+            <p className="font-serif font-semibold text-[16px] text-forest mb-2">Clear your drawing?</p>
+            <p className="font-sans text-[13px] text-sage mb-4">This removes all freehand strokes. Your bed shapes will be kept.</p>
+            <div className="flex gap-2">
+              <button onClick={() => setShowClearConfirm(false)}
+                className="flex-1 py-2.5 rounded-xl font-sans text-[13px] text-sage border border-[#e0d8cc]">Keep</button>
+              <button onClick={() => {
+                const next: SketchStroke[] = [];
+                setStrokes(next);
+                triggerSave(shapes, next);
+                setShowClearConfirm(false);
+              }} className="flex-1 py-2.5 rounded-xl font-sans text-[13px] font-semibold text-cream bg-terracotta">Clear</button>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 }
 
-// ── Photo Canvas (canvas_type = "photo" | "plan") ────────────────────────────────
+// ── Photo Canvas (canvas_type = "photo" | "plan" | "paper_sketch") ───────────────
 
 function PhotoCanvas({
-  zone, allPlants, onSavePhotoUrl, onPlacePlant, onMovePlant, onRemovePlant, onDuplicatePlant,
+  zone, allPlants, onSavePhotoUrl, onPlacePlant, onMovePlant, onRemovePlant,
 }: {
   zone: GardenZone & { positions: ZonePosition[] };
   allPlants: Plant[];
   onSavePhotoUrl: (url: string) => void;
   onPlacePlant: (plantId: number, x: number, y: number) => void;
-  onMovePlant: (plantId: number, x: number, y: number) => void;
-  onRemovePlant: (plantId: number) => void;
-  onDuplicatePlant?: (plant: Plant) => void;
+  onMovePlant: (positionId: number, x: number, y: number) => void;
+  onRemovePlant: (positionId: number) => void;
 }) {
-  const [editMode, setEditMode]           = useState(false);
   const [ghostPlant, setGhostPlant]       = useState<GhostPlant | null>(null);
   const [taskSheet, setTaskSheet]         = useState<TaskSheetInfo | null>(null);
-  const [bouncing, setBouncing]           = useState(false);
-  const [trayMapped, setTrayMapped]       = useState(false);
   const [pendingRemoveId, setPendingRemoveId] = useState<number | null>(null);
   const [isUploading, setIsUploading]     = useState(false);
 
   const canvasRef   = useRef<HTMLDivElement>(null);
-  const dragRef     = useRef<{ plantId: number; startCX: number; startCY: number; startX: number; startY: number } | null>(null);
+  const dragRef     = useRef<{ positionId: number; startCX: number; startCY: number; startX: number; startY: number } | null>(null);
   const lpTimer     = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   const ghostStart  = useRef<{ x: number; y: number; plant: Plant; dragging: boolean } | null>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
 
   const { mutate: uploadPhoto } = useUploadPlantPhoto();
 
-  const positions     = zone.positions as ZonePosition[];
-  const seenPhoto = new Set<number>();
-  const dedupedPositions = positions.filter(pos => {
-    if (seenPhoto.has(pos.plantId)) return false;
-    seenPhoto.add(pos.plantId);
-    return true;
-  });
-  const placedPlantIds = new Set(dedupedPositions.map(p => p.plantId));
+  const positions = zone.positions as ZonePosition[];
+
+  // Instance count per plant (for instance number badges)
+  const instanceCountByPlant = positions.reduce<Record<number, number>>((acc, pos) => {
+    acc[pos.plantId] = (acc[pos.plantId] ?? 0) + 1;
+    return acc;
+  }, {});
 
   const pct = (px: number, dim: number) => (px / dim) * 100;
 
@@ -998,10 +1129,9 @@ function PhotoCanvas({
 
   const onPlantDotDown = (e: React.PointerEvent, pos: ZonePosition) => {
     e.stopPropagation();
-    if (!editMode) return;
-    dragRef.current = { plantId: pos.plantId, startCX: e.clientX, startCY: e.clientY, startX: pos.xPercent, startY: pos.yPercent };
+    dragRef.current = { positionId: pos.id, startCX: e.clientX, startCY: e.clientY, startX: pos.xPercent, startY: pos.yPercent };
     (e.currentTarget as Element).setPointerCapture(e.pointerId);
-    lpTimer.current = setTimeout(() => setPendingRemoveId(pos.plantId), 300);
+    lpTimer.current = setTimeout(() => setPendingRemoveId(pos.id), 300);
   };
 
   const onPlantDotMove = (e: React.PointerEvent) => {
@@ -1012,13 +1142,12 @@ function PhotoCanvas({
     const rect = canvasRef.current.getBoundingClientRect();
     const newX = Math.max(2, Math.min(98, dr.startX + pct(e.clientX - dr.startCX, rect.width)));
     const newY = Math.max(2, Math.min(98, dr.startY + pct(e.clientY - dr.startCY, rect.height)));
-    onMovePlant(dr.plantId, Math.round(newX), Math.round(newY));
+    onMovePlant(dr.positionId, Math.round(newX), Math.round(newY));
   };
 
   const onPlantDotUp = () => { clearTimeout(lpTimer.current); dragRef.current = null; };
 
   const onPlantDotTap = (pos: ZonePosition) => {
-    if (editMode) return;
     const plant = allPlants.find(p => p.id === pos.plantId);
     const tasks = plant?.nextTask ? [{ type: plant.nextTask.taskType, title: plant.nextTask.taskTitle }] : [];
     setTaskSheet({ plantId: pos.plantId, name: pos.plant?.nickname ?? pos.plant?.commonName ?? "Plant", photo: pos.plant?.displayPhotoUrl ?? null, tasks });
@@ -1051,21 +1180,15 @@ function PhotoCanvas({
         const x = Math.max(2, Math.min(98, Math.round(pct(e.clientX - rect.left, rect.width))));
         const y = Math.max(2, Math.min(98, Math.round(pct(e.clientY - rect.top, rect.height))));
         onPlacePlant(gs.plant.id, x, y);
-        const newCount = placedPlantIds.size + (placedPlantIds.has(gs.plant.id) ? 0 : 1);
-        if (newCount >= allPlants.length && allPlants.length > 0) {
-          setBouncing(true); setTimeout(() => setBouncing(false), 600 + allPlants.length * 60);
-          setTrayMapped(true);
-        }
-      } else if (placedPlantIds.has(gs.plant.id)) {
-        onRemovePlant(gs.plant.id);
       }
     }
     setGhostPlant(null);
   };
 
   const canvasType = zone.canvasType ?? "photo";
-  const uploadLabel = canvasType === "plan" ? "Upload your garden plan" : "Add a photo of this area";
-  const uploadHint  = canvasType === "plan" ? "A plan, sketch, or satellite view works well" : "A clear top-down view helps with plant placement";
+  const uploadLabel = canvasType === "plan" ? "Upload your garden plan" : canvasType === "paper_sketch" ? "Upload your paper sketch" : "Add a photo of this area";
+  const uploadHint  = canvasType === "plan" ? "A plan, sketch, or satellite view works well" : canvasType === "paper_sketch" ? "Take a photo of your hand-drawn sketch" : "A clear top-down view helps with plant placement";
+  const uploadBtnLabel = canvasType === "paper_sketch" ? "Take photo / Choose file" : canvasType === "plan" ? "Choose file" : "Take photo / Choose from library";
 
   // ── Upload prompt ──────────────────────────────────────────────────────────
   if (!zone.photoUrl) {
@@ -1084,7 +1207,7 @@ function PhotoCanvas({
             disabled={isUploading}
             className="px-6 py-3 rounded-2xl bg-terracotta text-cream font-sans text-[14px] font-semibold active:opacity-80"
           >
-            {isUploading ? "Uploading…" : canvasType === "plan" ? "Choose file" : "Take photo / Choose from library"}
+            {isUploading ? "Uploading…" : uploadBtnLabel}
           </button>
           <input
             ref={fileInputRef}
@@ -1126,20 +1249,11 @@ function PhotoCanvas({
   // ── Photo with plant placement ─────────────────────────────────────────────
   return (
     <div className="flex flex-col">
-      {/* Replace photo + rearrange toggle */}
+      {/* Replace photo button */}
       <div className="flex justify-between items-center px-3 py-2">
         <button onClick={() => fileInputRef.current?.click()} className="font-sans text-[11px] text-sage underline">
           {isUploading ? "Uploading…" : "Replace photo"}
         </button>
-        {positions.length > 0 && (
-          <button
-            onClick={() => { setEditMode(e => !e); setPendingRemoveId(null); }}
-            className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg font-sans text-[12px] font-medium"
-            style={{ background: editMode ? "#1a3a2a" : "#e4ede5", color: editMode ? "#f5f0e8" : "#1a3a2a" }}
-          >
-            {editMode ? <><Check size={12} /> Done</> : <><Pencil size={12} /> Rearrange</>}
-          </button>
-        )}
       </div>
 
       {/* Canvas: photo background + plant icons */}
@@ -1147,13 +1261,11 @@ function PhotoCanvas({
         ref={canvasRef}
         className="relative mx-3 rounded-2xl overflow-hidden select-none"
         style={{ height: 340, touchAction: "none" }}
-        onClick={() => { if (editMode) setPendingRemoveId(null); }}
+        onClick={() => setPendingRemoveId(null)}
         onPointerMove={onPlantDotMove}
         onPointerUp={onPlantDotUp}
       >
         <img src={zone.photoUrl} alt="" className="absolute inset-0 w-full h-full object-cover" />
-        {/* Overlay in rearrange mode */}
-        {editMode && <div className="absolute inset-0 bg-black/10" />}
         {/* Drop-here hint when dragging a ghost plant */}
         {ghostPlant && (
           <div className="absolute inset-0 flex items-center justify-center pointer-events-none">
@@ -1162,20 +1274,19 @@ function PhotoCanvas({
         )}
 
         {/* Plant dots */}
-        {dedupedPositions.map((pos, idx) => {
+        {positions.map(pos => {
           const plant  = allPlants.find(p => p.id === pos.plantId);
           const health = plant ? getHealth(plant) : "green";
-          const showRemove = pendingRemoveId === pos.plantId && editMode;
+          const showRemove = pendingRemoveId === pos.id;
           return (
-            <div key={pos.plantId}
-              style={{ position:"absolute", left:`${pos.xPercent}%`, top:`${pos.yPercent}%`, transform:"translate(-50%,-50%)", touchAction:"none", zIndex:10,
-                animation: bouncing ? `bounce-plant 400ms ease-in-out ${idx * 60}ms both` : undefined }}
+            <div key={pos.id}
+              style={{ position:"absolute", left:`${pos.xPercent}%`, top:`${pos.yPercent}%`, transform:"translate(-50%,-50%)", touchAction:"none", zIndex:10 }}
               onPointerDown={e => onPlantDotDown(e, pos)}
               onClick={() => onPlantDotTap(pos)}
             >
               {showRemove && (
                 <button className="absolute -top-2 -left-2 z-20 w-5 h-5 bg-red-500 rounded-full flex items-center justify-center"
-                  onClick={e => { e.stopPropagation(); onRemovePlant(pos.plantId); setPendingRemoveId(null); }}>
+                  onClick={e => { e.stopPropagation(); onRemovePlant(pos.id); setPendingRemoveId(null); }}>
                   <X size={10} className="text-white" />
                 </button>
               )}
@@ -1185,6 +1296,12 @@ function PhotoCanvas({
                   : <div className="w-full h-full bg-[#e4ede5] flex items-center justify-center text-[22px]">🌿</div>}
               </div>
               <div className="absolute top-0 right-0 w-[10px] h-[10px] rounded-full border-[1.5px] border-white" style={{ background: HEALTH_COLORS[health] }} />
+              {instanceCountByPlant[pos.plantId] > 1 && (
+                <div className="absolute bottom-0 left-0 w-4 h-4 rounded-full border-[1.5px] border-white flex items-center justify-center"
+                  style={{ background:"#1a3a2a", transform:"translate(-20%, 20%)" }}>
+                  <span className="font-sans font-bold text-cream" style={{ fontSize:7 }}>{pos.instanceNumber}</span>
+                </div>
+              )}
               <div className="absolute top-full left-1/2 -translate-x-1/2 mt-0.5 px-1 py-0.5 rounded font-sans font-medium text-[9px] text-white whitespace-nowrap"
                 style={{ background:"rgba(28,58,40,0.75)", maxWidth:72, overflow:"hidden", textOverflow:"ellipsis" }}>
                 {(pos.plant?.nickname ?? pos.plant?.commonName ?? "Plant").slice(0, 12)}
@@ -1194,7 +1311,7 @@ function PhotoCanvas({
         })}
       </div>
 
-      {/* Plant tray — always visible so users can drag plants onto the photo */}
+      {/* Plant tray */}
       <div className="mx-3 mt-2 mb-1 rounded-2xl border border-[#e0d8cc] bg-cream overflow-hidden" style={{ minHeight: 110 }}>
         {allPlants.length === 0 ? (
           <div className="h-[110px] flex items-center justify-center px-4 text-center">
@@ -1202,33 +1319,23 @@ function PhotoCanvas({
           </div>
         ) : (
           <div className="flex flex-col">
-            <p className="font-sans text-[11px] text-sage px-3 pt-2 pb-1">
-              Hold & drag to place · Drag back to remove
-            </p>
+            <p className="font-sans text-[11px] text-sage px-3 pt-2 pb-1">Hold & drag to place in your garden</p>
             <div className="flex items-center gap-3 px-3 pb-3 overflow-x-auto scrollbar-hide" style={{ minHeight: 80 }}>
-              {(allPlants as Plant[]).map(plant => {
-                const isPlaced = placedPlantIds.has(plant.id);
-                return (
-                  <div key={plant.id} className="shrink-0 flex flex-col items-center gap-1" style={{ touchAction:"none" }}
-                    onPointerDown={e => startTrayDrag(e, plant)}
-                    onPointerMove={onTrayPointerMove}
-                    onPointerUp={onTrayPointerUp}
-                    onPointerCancel={() => { ghostStart.current = null; setGhostPlant(null); }}
-                  >
-                    <div className="relative w-11 h-11 rounded-full overflow-hidden border-2 border-white" style={{ boxShadow:"0 1px 4px rgba(0,0,0,0.15)", opacity: isPlaced ? 0.7 : 1 }}>
-                      {plant.displayPhotoUrl ? <img src={plant.displayPhotoUrl} alt="" className="w-full h-full object-cover" draggable={false} /> : <div className="w-full h-full bg-[#e4ede5] flex items-center justify-center text-[20px]">🌿</div>}
-                      {isPlaced && (
-                        <div className="absolute bottom-0 right-0 w-4 h-4 bg-[#4caf50] rounded-full flex items-center justify-center border border-white">
-                          <Check size={8} className="text-white" />
-                        </div>
-                      )}
-                    </div>
-                    <span className="font-sans text-[9px] text-sage text-center" style={{ maxWidth:48, overflow:"hidden", textOverflow:"ellipsis", whiteSpace:"nowrap" }}>
-                      {(plant.nickname ?? plant.commonName).slice(0, 10)}
-                    </span>
+              {(allPlants as Plant[]).map(plant => (
+                <div key={plant.id} className="shrink-0 flex flex-col items-center gap-1" style={{ touchAction:"none" }}
+                  onPointerDown={e => startTrayDrag(e, plant)}
+                  onPointerMove={onTrayPointerMove}
+                  onPointerUp={onTrayPointerUp}
+                  onPointerCancel={() => { ghostStart.current = null; setGhostPlant(null); }}
+                >
+                  <div className="w-11 h-11 rounded-full overflow-hidden border-2 border-white" style={{ boxShadow:"0 1px 4px rgba(0,0,0,0.15)" }}>
+                    {plant.displayPhotoUrl ? <img src={plant.displayPhotoUrl} alt="" className="w-full h-full object-cover" draggable={false} /> : <div className="w-full h-full bg-[#e4ede5] flex items-center justify-center text-[20px]">🌿</div>}
                   </div>
-                );
-              })}
+                  <span className="font-sans text-[9px] text-sage text-center" style={{ maxWidth:48, overflow:"hidden", textOverflow:"ellipsis", whiteSpace:"nowrap" }}>
+                    {(plant.nickname ?? plant.commonName).slice(0, 10)}
+                  </span>
+                </div>
+              ))}
             </div>
           </div>
         )}
@@ -1244,15 +1351,6 @@ function PhotoCanvas({
       )}
       {taskSheet && <TaskSheet info={taskSheet} onClose={() => setTaskSheet(null)} />}
       <input ref={fileInputRef} type="file" accept="image/*" onChange={handleFileChange} className="hidden" />
-
-      <style>{`
-        @keyframes bounce-plant {
-          0%   { transform: translate(-50%,-50%) scale(1); }
-          40%  { transform: translate(-50%,-50%) scale(1.15); }
-          70%  { transform: translate(-50%,-50%) scale(0.95); }
-          100% { transform: translate(-50%,-50%) scale(1); }
-        }
-      `}</style>
     </div>
   );
 }
@@ -1394,19 +1492,10 @@ export default function GardenMapInline() {
   };
 
   const handlePlace      = (plantId: number, x: number, y: number) => placePlant({ zoneId: activeZone!.id, data: { plant_id: plantId, x_percent: x, y_percent: y } });
-  const handleMove       = (plantId: number, x: number, y: number) => movePlant({ zoneId: activeZone!.id, plantId, data: { x_percent: x, y_percent: y } });
-  const handleRemove     = (plantId: number) => removePlant({ zoneId: activeZone!.id, plantId });
+  const handleMove       = (positionId: number, x: number, y: number) => movePlant({ zoneId: activeZone!.id, plantId: positionId, data: { x_percent: x, y_percent: y } });
+  const handleRemove     = (positionId: number) => removePlant({ zoneId: activeZone!.id, plantId: positionId });
   const handleSaveSketch = (data: string) => { if (activeZone) updateZone({ zoneId: activeZone.id, data: { sketch_data: data } }); };
   const handleSavePhotoUrl = (url: string) => { if (activeZone) updateZone({ zoneId: activeZone.id, data: { photo_url: url } }); };
-
-  const handleDuplicate = async (plant: Plant) => {
-    try {
-      const res = await fetch(`/api/plants/${plant.id}/duplicate`, { method: "POST" });
-      if (res.status === 403) return;
-      if (!res.ok) return;
-      await qc.invalidateQueries({ queryKey: getListPlantsQueryKey({}) });
-    } catch { /* silent */ }
-  };
 
   return (
     <div className="flex flex-col min-h-0">
@@ -1465,7 +1554,7 @@ export default function GardenMapInline() {
       {activeZone && (() => {
         const ct = activeZone.canvasType ?? "sketch";
         if (ct === "none") return <AssignedList zone={activeZone as any} allPlants={allPlants as Plant[]} />;
-        if (ct === "photo" || ct === "plan") return (
+        if (ct === "photo" || ct === "plan" || ct === "paper_sketch") return (
           <PhotoCanvas
             key={activeZone.id}
             zone={activeZone as any}
@@ -1474,7 +1563,6 @@ export default function GardenMapInline() {
             onPlacePlant={handlePlace}
             onMovePlant={handleMove}
             onRemovePlant={handleRemove}
-            onDuplicatePlant={handleDuplicate}
           />
         );
         return (
@@ -1486,7 +1574,6 @@ export default function GardenMapInline() {
             onPlacePlant={handlePlace}
             onMovePlant={handleMove}
             onRemovePlant={handleRemove}
-            onDuplicatePlant={handleDuplicate}
             lat={hasSun ? lat : undefined}
             lon={hasSun ? lon : undefined}
           />

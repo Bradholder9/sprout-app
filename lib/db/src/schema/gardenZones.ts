@@ -18,8 +18,9 @@ export const plantPositionsTable = pgTable("plant_positions", {
   zoneId: integer("zone_id").notNull(),
   xPercent: real("x_percent").notNull(),
   yPercent: real("y_percent").notNull(),
+  instanceNumber: integer("instance_number").default(1).notNull(),
   placedAt: timestamp("placed_at").defaultNow().notNull(),
-}, (t) => [unique().on(t.plantId, t.zoneId)]);
+}, (t) => [unique().on(t.plantId, t.zoneId, t.instanceNumber)]);
 
 export const zoneAssignmentsTable = pgTable("zone_assignments", {
   id: serial("id").primaryKey(),

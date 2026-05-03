@@ -1,0 +1,358 @@
+# Replit Fix Prompt — Drawing Tool + Plant Stamp Placement
+
+## Two focused fixes: improve freehand drawing, add paper sketch option,
+
+## and change plant placement to stamp-from-tray model
+
+-----
+
+## PART 1 — Fix freehand drawing (do not remove it)
+
+The freehand drawing tool should stay. The problem in the screenshot was
+that the drawing was too sensitive, uncontrolled, and there was no way
+to undo mistakes. Fix these specific issues:
+
+### Fix 1A — Add an undo button
+
+When freehand drawing mode is active, show an “Undo” button in the
+top-left of the canvas area (not inside the canvas — above it):
+
+```
+[ ← Undo ]                                    [ ✓ Done ]
+```
+
+“Undo” button: DM Sans 500 12px sage, no background, just text + arrow.
+Each tap removes the last drawn stroke.
+Keyboard shortcut: shake device (optional) or just the button.
+
+Store strokes as an array. Undo pops the last item from the array
+and re-renders.
+
+```javascript
+// Stroke storage:
+const [strokes, setStrokes] = useState([]);
+const [currentStroke, setCurrentStroke] = useState([]);
+
+function undoLastStroke() {
+  setStrokes(prev => prev.slice(0, -1));
+}
+```
+
+### Fix 1B — Add a clear all button
+
+Next to Undo, add “Clear all” as a text link in sage.
+Tapping shows a simple confirmation: “Clear your drawing?” with
+“Clear” (terracotta) and “Keep” (sage) options.
+
+```
+[ ← Undo ]  [ Clear ]                          [ ✓ Done ]
+```
+
+### Fix 1C — Separate drawing mode from placement mode
+
+The canvas has two modes. A mode toggle sits above the canvas:
+
+```
+[ ✏️ Draw ]  [ 🌱 Place plants ]
+```
+
+Two pill buttons. Active pill: forest bg, cream text.
+Inactive: cream bg, sage text, 1px border.
+
+**Draw mode:**
+
+- Finger touch on canvas = draws a stroke
+- Bed shape buttons at bottom are visible and active
+- Plant tray is hidden
+- Plant icons on canvas are not draggable
+
+**Place plants mode:**
+
+- Finger touch on canvas background = nothing (no drawing)
+- Plant tray is visible at bottom
+- Plant icons on canvas are draggable (long-press 300ms)
+- Bed shapes are not interactive (just visual context)
+
+This separation means Bailey can’t accidentally draw when she means
+to place a plant, and can’t accidentally move a plant when she means
+to draw.
+
+### Fix 1D — Improve stroke rendering
+
+Current issue: strokes appear rough and uncontrolled.
+
+Use quadratic bezier curve smoothing between touch points:
+
+```javascript
+function renderSmoothStroke(ctx, points) {
+  if (points.length < 2) return;
+  ctx.beginPath();
+  ctx.moveTo(points[0].x, points[0].y);
+
+  for (let i = 1; i < points.length - 1; i++) {
+    const midX = (points[i].x + points[i + 1].x) / 2;
+    const midY = (points[i].y + points[i + 1].y) / 2;
+    ctx.quadraticCurveTo(points[i].x, points[i].y, midX, midY);
+  }
+
+  const last = points[points.length - 1];
+  ctx.lineTo(last.x, last.y);
+  ctx.strokeStyle = '#1c3a28';
+  ctx.lineWidth = 2;
+  ctx.lineCap = 'round';
+  ctx.lineJoin = 'round';
+  ctx.stroke();
+}
+```
+
+Store touch points during the stroke and apply smoothing on render.
+This produces flowing lines instead of jagged strokes.
+
+### Fix 1E — Drawing tool visual indicator
+
+When in draw mode, show a small pencil cursor indicator near the finger
+position as the user draws. A 12px filled circle in forest colour,
+semi-transparent, that follows the touch point 20px offset from centre.
+This helps Bailey see exactly where she’s drawing.
+
+-----
+
+## PART 2 — Add paper sketch photo option
+
+Add a fourth zone canvas option alongside the existing three:
+
+**On the zone creation method selection screen, add:**
+
+Option: “📄 Draw on paper and photograph it”
+Card style same as other options.
+Description: “Sketch your garden on paper, then take a photo of it.
+Often the easiest way to capture an irregular or complex layout.”
+
+**Flow after selecting this option:**
+
+1. Show instruction screen:
+   Heading: “Sketch your garden first”
+   Body: “Draw your garden on any paper — rough is fine. Mark where
+   your beds are, paths, the house edge, any structures. Then come
+   back and photograph it.”
+   Below: simple illustration showing a hand-drawn garden sketch.
+   Button: “I’ve drawn it — take a photo →” (terracotta)
+   Text link below: “Take photo later →” (sage) — creates zone without canvas for now.
+1. Camera/photo picker opens.
+1. Photo of the paper sketch becomes the zone canvas.
+   Plant icons are placed on top of it exactly like a regular photo canvas.
+   The paper texture in the background is actually helpful for orientation.
+1. Optional: Show a tip after photo is taken:
+   “Tip: If your sketch is hard to read on screen, use the draw tool
+   to trace over it and add clarity.”
+   DM Sans 400 11px sage italic. Dismissible.
+
+**Database:** canvas_type = ‘paper_sketch’ — treated identically to
+canvas_type = ‘photo’ in all rendering and placement code.
+No special handling needed — it’s just a photo of paper.
+
+-----
+
+## PART 3 — Plant placement: stamp model (most important fix)
+
+### The new mental model
+
+The plant tray is a **stamp tool**, not a move tool.
+
+Each plant in the tray is a species/variety Bailey owns.
+Dragging from the tray thumbnail **stamps** a new instance of that
+plant onto the canvas. The thumbnail stays in the tray — it never
+moves, never disappears, never gets a checkmark indicating it’s “used up”.
+
+Bailey can drag from the same thumbnail 3 times to place 3 instances
+of Creeping Thyme in 3 different spots. Each instance is independently
+positioned. The thumbnail remains available for more placements.
+
+### Data model for multiple instances
+
+Each drag from tray to canvas creates a new row in plant_positions:
+
+```sql
+-- plant_positions now allows multiple rows per plant_id + zone_id
+-- Remove the UNIQUE constraint on plant_id + zone_id
+DROP INDEX IF EXISTS idx_plant_zone_unique;
+
+-- Each placement is a unique instance with its own coordinates
+-- The instance_number distinguishes them
+ALTER TABLE plant_positions ADD COLUMN instance_number INTEGER DEFAULT 1;
+
+-- New index: unique per plant + zone + instance number
+CREATE UNIQUE INDEX idx_plant_zone_instance
+ON plant_positions(plant_id, zone_id, instance_number);
+```
+
+When a new instance is placed:
+
+```javascript
+async function stampPlantOnCanvas(plantId, zoneId, xPercent, yPercent) {
+  // Find the next available instance number for this plant in this zone
+  const existing = await db.all(
+    'SELECT instance_number FROM plant_positions WHERE plant_id = ? AND zone_id = ? ORDER BY instance_number ASC',
+    [plantId, zoneId]
+  );
+
+  const usedNumbers = new Set(existing.map(r => r.instance_number));
+  let nextInstance = 1;
+  while (usedNumbers.has(nextInstance)) nextInstance++;
+
+  await db.run(
+    `INSERT INTO plant_positions (plant_id, zone_id, x_percent, y_percent, instance_number, placed_at)
+     VALUES (?, ?, ?, ?, ?, datetime('now'))`,
+    [plantId, zoneId, xPercent, yPercent, nextInstance]
+  );
+
+  return nextInstance;
+}
+```
+
+### Canvas icon behaviour for multiple instances
+
+Each placed instance renders as a separate icon on the canvas.
+Each icon shows the same plant photo but can be independently moved.
+
+To distinguish multiple instances of the same plant, show a small
+instance number badge on the icon when more than one instance exists:
+
+```
+[🌿]     [🌿]     [🌿]
+ (1)      (2)      (3)    ← small badge, only shown when >1 instance
+Crp Thy  Crp Thy  Crp Thy
+```
+
+Badge: 12px circle, forest bg, cream text, DM Sans 700 8px.
+Positioned bottom-left of the icon circle.
+Only show the badge when there are 2+ instances of the same plant on this zone.
+
+### Moving a placed instance
+
+Long-press (300ms) any placed icon to drag it to a new position.
+On release, update that specific instance’s x_percent, y_percent.
+Other instances of the same plant are not affected.
+
+```javascript
+async function moveInstance(positionId, xPercent, yPercent) {
+  await db.run(
+    'UPDATE plant_positions SET x_percent = ?, y_percent = ? WHERE id = ?',
+    [xPercent, yPercent, positionId]
+  );
+}
+```
+
+### Removing a placed instance
+
+Long-press a placed icon for 500ms (longer than drag initiation at 300ms).
+After 500ms hold, icon pulses slightly and a small red × badge appears.
+Tapping the × removes that specific instance from the canvas.
+
+Or: in edit mode, a remove button appears in the task bottom sheet when
+viewing a placed plant:
+“Remove from this zone” — sage text link, removes that placement.
+
+```javascript
+async function removeInstance(positionId) {
+  await db.run(
+    'DELETE FROM plant_positions WHERE id = ?',
+    [positionId]
+  );
+}
+```
+
+### Tray — always available, no state changes
+
+The plant tray shows all plants belonging to the user.
+No checkmarks. No reduced opacity. No “placed” state indicators.
+Every thumbnail looks the same — always available to drag from.
+
+The tray is purely a source of stamps.
+
+```javascript
+// Simple tray query — no position join needed:
+const trayPlants = await db.all(
+  `SELECT id, common_name, nickname, display_photo_url
+   FROM plants
+   WHERE user_id = ?
+   ORDER BY nickname ASC`,
+  [userId]
+);
+```
+
+Tray instruction text: “Hold & drag to place in your garden”
+DM Sans 400 11px sage, shown above the tray.
+
+### Canvas loading — fetch all instances
+
+```javascript
+async function getZonePlantPositions(zoneId) {
+  return await db.all(
+    `SELECT pp.id, pp.plant_id, pp.instance_number,
+            pp.x_percent, pp.y_percent,
+            p.nickname, p.display_photo_url, p.common_name,
+            -- Health: does this plant have overdue or today tasks?
+            (SELECT COUNT(*) FROM tasks t
+             WHERE t.plant_id = p.id AND t.completed = 0
+             AND date(t.due_date) < date('now')) as overdue_count,
+            (SELECT COUNT(*) FROM tasks t
+             WHERE t.plant_id = p.id AND t.completed = 0
+             AND date(t.due_date) = date('now')) as today_count
+     FROM plant_positions pp
+     JOIN plants p ON pp.plant_id = p.id
+     WHERE pp.zone_id = ?
+     ORDER BY pp.placed_at ASC`,
+    [zoneId]
+  );
+}
+```
+
+Health dot per instance:
+
+- Red: overdue_count > 0
+- Amber: today_count > 0 (and overdue_count = 0)
+- Green: both = 0
+
+Note: all instances of the same plant share the same task schedule,
+so all instances will show the same health dot colour. This is correct —
+if Bailey needs to water her Creeping Thyme, all three Creeping Thyme
+icons on the map should show amber.
+
+-----
+
+## VERIFICATION CHECKLIST
+
+### Drawing tool
+
+- [ ] Undo button removes last drawn stroke
+- [ ] Clear all button removes all strokes (with confirmation)
+- [ ] Mode toggle “Draw | Place plants” is visible above canvas
+- [ ] In Draw mode: finger draws strokes, plant tray hidden
+- [ ] In Place plants mode: finger does not draw, tray visible
+- [ ] Strokes are smooth (bezier curves not jagged lines)
+- [ ] Stroke colour is forest `#1c3a28`, 2px line width
+- [ ] Drawing strokes are saved to sketch_data when Done is tapped
+
+### Paper sketch option
+
+- [ ] “Draw on paper and photograph it” option appears in zone creation
+- [ ] Instruction screen shows before camera opens
+- [ ] Photo of paper becomes the zone canvas
+- [ ] Plant icons can be placed on paper sketch canvas
+- [ ] canvas_type stored as ‘paper_sketch’
+
+### Stamp placement model
+
+- [ ] Tray shows all plants, no checkmarks, always at full opacity
+- [ ] Dragging from tray thumbnail places a new instance on canvas
+- [ ] Thumbnail stays in tray after dragging (not removed or dimmed)
+- [ ] Dragging same thumbnail again places a second instance
+- [ ] Dragging a third time places a third instance
+- [ ] Each instance has an independent position on canvas
+- [ ] Instance number badge appears when 2+ of same plant on zone
+- [ ] Long-press placed icon → drags to new position
+- [ ] All instances of same plant show same health dot colour
+- [ ] Removing one instance does not affect other instances
+- [ ] plant_positions allows multiple rows per plant_id + zone_id
+- [ ] UNIQUE constraint is on (plant_id, zone_id, instance_number)

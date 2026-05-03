@@ -23,7 +23,6 @@ router.get("/zones", requireAuth, async (req, res) => {
 
   const userPositions = allPositions.filter(p => userZoneIds.has(p.zoneId));
 
-  // Get plants for thumbnail data
   const userPlants = await db.query.plantsTable.findMany({
     where: eq(plantsTable.userId, user.id),
   });
@@ -34,7 +33,13 @@ router.get("/zones", requireAuth, async (req, res) => {
     positions: userPositions
       .filter(p => p.zoneId === zone.id)
       .map(p => ({
-        ...p,
+        id: p.id,
+        plantId: p.plantId,
+        zoneId: p.zoneId,
+        xPercent: p.xPercent,
+        yPercent: p.yPercent,
+        instanceNumber: p.instanceNumber,
+        placedAt: p.placedAt,
         plant: plantMap.get(p.plantId) ? {
           id: plantMap.get(p.plantId)!.id,
           commonName: plantMap.get(p.plantId)!.commonName,
@@ -109,7 +114,7 @@ router.delete("/zones/:id", requireAuth, async (req, res) => {
   res.status(204).send();
 });
 
-// POST /zones/:id/plants — place plant at position
+// POST /zones/:id/plants — stamp a new plant instance at position
 router.post("/zones/:id/plants", requireAuth, async (req, res) => {
   const user = req.dbUser!;
   const zoneId = parseInt(String(req.params.id));
@@ -124,16 +129,20 @@ router.post("/zones/:id/plants", requireAuth, async (req, res) => {
   });
   if (!zone) { res.status(404).json({ error: "Zone not found" }); return; }
 
+  // Find the next available instance number for this plant in this zone
+  const existingPositions = await db.query.plantPositionsTable.findMany({
+    where: and(eq(plantPositionsTable.plantId, plant_id), eq(plantPositionsTable.zoneId, zoneId)),
+  });
+  const usedInstances = new Set(existingPositions.map(p => p.instanceNumber));
+  let instanceNumber = 1;
+  while (usedInstances.has(instanceNumber)) instanceNumber++;
+
   const [position] = await db
     .insert(plantPositionsTable)
-    .values({ plantId: plant_id, zoneId, xPercent: x_percent, yPercent: y_percent })
-    .onConflictDoUpdate({
-      target: [plantPositionsTable.plantId, plantPositionsTable.zoneId],
-      set: { xPercent: x_percent, yPercent: y_percent },
-    })
+    .values({ plantId: plant_id, zoneId, xPercent: x_percent, yPercent: y_percent, instanceNumber })
     .returning();
 
-  // Also track zone assignment
+  // Track zone assignment (one entry per plant regardless of instances)
   await db.insert(zoneAssignmentsTable)
     .values({ plantId: plant_id, zoneId })
     .onConflictDoNothing();
@@ -141,11 +150,11 @@ router.post("/zones/:id/plants", requireAuth, async (req, res) => {
   res.status(201).json(position);
 });
 
-// PATCH /zones/:id/plants/:plantId — update position
-router.patch("/zones/:id/plants/:plantId", requireAuth, async (req, res) => {
+// PATCH /zones/:id/plants/:positionId — update a specific instance position
+router.patch("/zones/:id/plants/:positionId", requireAuth, async (req, res) => {
   const user = req.dbUser!;
   const zoneId = parseInt(String(req.params.id));
-  const plantId = parseInt(String(req.params.plantId));
+  const positionId = parseInt(String(req.params.positionId));
   const { x_percent, y_percent } = req.body as { x_percent: number; y_percent: number };
 
   const zone = await db.query.gardenZonesTable.findFirst({
@@ -156,17 +165,17 @@ router.patch("/zones/:id/plants/:plantId", requireAuth, async (req, res) => {
   const [updated] = await db
     .update(plantPositionsTable)
     .set({ xPercent: x_percent, yPercent: y_percent })
-    .where(and(eq(plantPositionsTable.plantId, plantId), eq(plantPositionsTable.zoneId, zoneId)))
+    .where(and(eq(plantPositionsTable.id, positionId), eq(plantPositionsTable.zoneId, zoneId)))
     .returning();
 
   res.json(updated);
 });
 
-// DELETE /zones/:id/plants/:plantId — remove plant from zone
-router.delete("/zones/:id/plants/:plantId", requireAuth, async (req, res) => {
+// DELETE /zones/:id/plants/:positionId — remove a specific instance
+router.delete("/zones/:id/plants/:positionId", requireAuth, async (req, res) => {
   const user = req.dbUser!;
   const zoneId = parseInt(String(req.params.id));
-  const plantId = parseInt(String(req.params.plantId));
+  const positionId = parseInt(String(req.params.positionId));
 
   const zone = await db.query.gardenZonesTable.findFirst({
     where: and(eq(gardenZonesTable.id, zoneId), eq(gardenZonesTable.userId, user.id)),
@@ -174,7 +183,7 @@ router.delete("/zones/:id/plants/:plantId", requireAuth, async (req, res) => {
   if (!zone) { res.status(404).json({ error: "Zone not found" }); return; }
 
   await db.delete(plantPositionsTable)
-    .where(and(eq(plantPositionsTable.plantId, plantId), eq(plantPositionsTable.zoneId, zoneId)));
+    .where(and(eq(plantPositionsTable.id, positionId), eq(plantPositionsTable.zoneId, zoneId)));
 
   res.status(204).send();
 });
