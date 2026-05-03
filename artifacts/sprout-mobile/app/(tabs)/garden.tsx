@@ -1073,7 +1073,7 @@ export default function GardenScreen() {
   return (
     <View style={[styles.container, { backgroundColor: colors.background }]}>
       {/* Header */}
-      <View style={[styles.header, { paddingTop: topPad + 16, borderBottomColor: colors.border }]}>
+      <View style={[styles.header, { paddingTop: topPad + 6, borderBottomColor: colors.border }]}>
         <Text style={[styles.headerTitle, { color: colors.forest }]}>Your Garden</Text>
       </View>
 
@@ -1114,13 +1114,13 @@ const styles = StyleSheet.create({
   container: { flex: 1 },
   header: {
     paddingHorizontal: 20,
-    paddingBottom: 14,
+    paddingBottom: 8,
     borderBottomWidth: 1,
   },
   headerTitle: {
-    fontSize: 28,
+    fontSize: 22,
     fontFamily: "DMSans_700Bold",
-    letterSpacing: -0.5,
+    letterSpacing: -0.3,
   },
   tabBar: {
     borderBottomWidth: 1,
@@ -1128,7 +1128,7 @@ const styles = StyleSheet.create({
   },
   tabBtn: {
     paddingHorizontal: 16,
-    paddingVertical: 10,
+    paddingVertical: 7,
   },
   tabBtnText: {
     fontSize: 13,
