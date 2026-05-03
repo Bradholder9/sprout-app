@@ -1067,8 +1067,8 @@ export default function GardenScreen() {
   const insets = useSafeAreaInsets();
   const [activeTab, setActiveTab] = useState<GardenTab>("Map");
 
-  const topPad = Platform.OS === "web" ? Math.max(insets.top, 67) : insets.top;
-  const bottomPad = Platform.OS === "web" ? Math.max(insets.bottom, 34) : insets.bottom;
+  const topPad = insets.top;
+  const bottomPad = insets.bottom;
 
   return (
     <View style={[styles.container, { backgroundColor: colors.background }]}>
