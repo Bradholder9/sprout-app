@@ -42,24 +42,39 @@ export default function SignInScreen() {
   const bottomPad = Platform.OS === "web" ? Math.max(insets.bottom, 34) : insets.bottom;
 
   const handleGoogleSignIn = useCallback(async () => {
+    if (!signInLoaded) return;
     setLoading(true);
     setError("");
     try {
-      const redirectUrl = Linking.createURL("/");
-      const { createdSessionId, setActive } = await startSSOFlow({
-        strategy: "oauth_google",
-        redirectUrl,
-      });
-      if (createdSessionId && setActive) {
-        await setActive({ session: createdSessionId });
+      if (Platform.OS === "web") {
+        const callbackUrl =
+          typeof window !== "undefined"
+            ? `${window.location.origin}/sso-callback`
+            : "/sso-callback";
+        await signIn.authenticateWithRedirect({
+          strategy: "oauth_google",
+          redirectUrl: callbackUrl,
+          redirectUrlComplete: "/",
+        });
+      } else {
+        const redirectUrl = Linking.createURL("/");
+        const { createdSessionId, setActive } = await startSSOFlow({
+          strategy: "oauth_google",
+          redirectUrl,
+        });
+        if (createdSessionId && setActive) {
+          await setActive({ session: createdSessionId });
+        }
       }
     } catch (e: unknown) {
-      const msg = e instanceof Error ? e.message : "Google sign-in failed. Please try again.";
+      const clerkError = e as { errors?: { message: string }[] };
+      const msg =
+        clerkError?.errors?.[0]?.message ??
+        (e instanceof Error ? e.message : "Google sign-in failed. Please try again.");
       setError(msg);
-    } finally {
       setLoading(false);
     }
-  }, [startSSOFlow]);
+  }, [signIn, signInLoaded, startSSOFlow]);
 
   const handleEmailSubmit = useCallback(async () => {
     if (!signInLoaded || !signUpLoaded) return;
@@ -73,7 +88,7 @@ export default function SignInScreen() {
         } else {
           setError("Sign-in incomplete. Please check your credentials.");
         }
-      } else if (mode === "signUp") {
+      } else {
         await signUp.create({ emailAddress: email, password });
         await signUp.prepareEmailAddressVerification({ strategy: "email_code" });
         setMode("verify");
@@ -197,10 +212,7 @@ export default function SignInScreen() {
               <Pressable
                 style={({ pressed }) => [
                   styles.googleBtn,
-                  {
-                    backgroundColor: colors.forest,
-                    opacity: pressed ? 0.85 : 1,
-                  },
+                  { backgroundColor: colors.forest, opacity: pressed ? 0.85 : 1 },
                 ]}
                 onPress={handleGoogleSignIn}
                 disabled={loading}
@@ -252,10 +264,7 @@ export default function SignInScreen() {
               <Pressable
                 style={({ pressed }) => [
                   styles.primaryBtn,
-                  {
-                    backgroundColor: colors.terracotta,
-                    opacity: pressed ? 0.85 : 1,
-                  },
+                  { backgroundColor: colors.terracotta, opacity: pressed ? 0.85 : 1 },
                 ]}
                 onPress={handleEmailSubmit}
                 disabled={loading}
