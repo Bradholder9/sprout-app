@@ -3,8 +3,11 @@ import {
   useListTasks,
   useDeletePlant,
   useGetMe,
+  useGetShoppingList,
+  useToggleShoppingItem,
   getListPlantsQueryKey,
   getListTasksQueryKey,
+  getGetShoppingListQueryKey,
 } from "@workspace/api-client-react";
 import GardenMapScreen from "@/components/GardenMap";
 import type { Plant, Task } from "@workspace/api-client-react";
@@ -248,7 +251,7 @@ function ListTab() {
   return (
     <ScrollView
       showsVerticalScrollIndicator={false}
-      contentContainerStyle={{ paddingBottom: 16 }}
+      contentContainerStyle={{ paddingBottom: 120 }}
     >
       {/* Filter chips */}
       <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ paddingHorizontal: 16, paddingVertical: 12, gap: 8 }}>
@@ -424,7 +427,7 @@ function ThisWeekView({ colors }: { colors: ReturnType<typeof useColors> }) {
   }
 
   return (
-    <ScrollView showsVerticalScrollIndicator={false} contentContainerStyle={{ paddingHorizontal: 16, paddingTop: 16, paddingBottom: 16, gap: 24 }}>
+    <ScrollView showsVerticalScrollIndicator={false} contentContainerStyle={{ paddingHorizontal: 16, paddingTop: 16, paddingBottom: 120, gap: 24 }}>
 
       {/* Week header */}
       <Text style={{ fontSize: 18, fontFamily: "DMSans_600SemiBold", color: colors.forest }}>
@@ -714,7 +717,7 @@ function MonthView({ colors }: { colors: ReturnType<typeof useColors> }) {
   }
 
   return (
-    <ScrollView showsVerticalScrollIndicator={false} contentContainerStyle={{ paddingHorizontal: 16, paddingTop: 12, paddingBottom: 16, gap: 16 }}>
+    <ScrollView showsVerticalScrollIndicator={false} contentContainerStyle={{ paddingHorizontal: 16, paddingTop: 12, paddingBottom: 120, gap: 16 }}>
       {Object.entries(groups).map(([date, tasks]) => (
         <View key={date} style={{ gap: 8 }}>
           <Text style={{ fontSize: 10, fontFamily: "DMSans_600SemiBold", color: colors.sage, textTransform: "uppercase", letterSpacing: 0.8 }}>
@@ -776,19 +779,284 @@ function MapTab() {
 
 // ── Shopping tab ───────────────────────────────────────────────────────────────
 
-function ShoppingTab({ colors }: { colors: ReturnType<typeof useColors> }) {
+interface ShoppingPlantRef {
+  plant_id: number;
+  plant_name: string;
+  use_for?: string;
+  frequency?: string | null;
+  amount_per_plant?: string | null;
+}
+
+interface ShoppingItemData {
+  id: string;
+  category: string;
+  product_type: string;
+  npk: string | null;
+  urgency: "now" | "soon" | "later";
+  season: string;
+  application_method: string | null;
+  rationale: string | null;
+  organic_alternatives: string[];
+  data_source: string;
+  plants: ShoppingPlantRef[];
+  checked: boolean;
+}
+
+interface ShoppingListData {
+  current_season: string;
+  next_season: string;
+  sections: {
+    buy_now?: ShoppingItemData[];
+    buy_soon?: ShoppingItemData[];
+    plan_ahead?: ShoppingItemData[];
+  };
+  total_items: number;
+  generated_at: string;
+}
+
+const URGENCY_CONFIG = {
+  now:   { label: "Buy Now",     color: "#c4622d", bg: "#fdf0e8", border: "#f0c0a0" },
+  soon:  { label: "Buy Soon",    color: "#8a5e1a", bg: "#fef9ec", border: "#f0dca0" },
+  later: { label: "Plan Ahead",  color: "#1a3a2a", bg: "#e8f0e8", border: "#c0d8c0" },
+};
+
+function ShoppingItemCard({
+  item, onToggle,
+}: {
+  item: ShoppingItemData;
+  onToggle: (id: string, checked: boolean) => void;
+}) {
+  const colors = useColors();
+  const [expanded, setExpanded] = useState(false);
+
   return (
-    <View style={{ flex: 1, alignItems: "center", justifyContent: "center", paddingHorizontal: 32, paddingVertical: 32, gap: 14 }}>
-      <View style={{ width: 64, height: 64, borderRadius: 32, backgroundColor: "#f5e8d5", alignItems: "center", justifyContent: "center" }}>
-        <Feather name="shopping-cart" size={28} color="#c4622d" />
+    <View style={{
+      borderRadius: 16,
+      borderWidth: 1,
+      borderColor: "#e2ddd6",
+      backgroundColor: "#fafaf7",
+      opacity: item.checked ? 0.55 : 1,
+      overflow: "hidden",
+      marginBottom: 8,
+    }}>
+      <View style={{ flexDirection: "row", alignItems: "flex-start", gap: 12, padding: 14 }}>
+        {/* Checkbox */}
+        <Pressable
+          onPress={() => onToggle(item.id, !item.checked)}
+          style={{
+            width: 22, height: 22, borderRadius: 11,
+            borderWidth: 2,
+            borderColor: item.checked ? "#8aab8c" : "#c4d4c4",
+            backgroundColor: item.checked ? "#8aab8c" : "transparent",
+            alignItems: "center", justifyContent: "center",
+            marginTop: 1, flexShrink: 0,
+          }}
+        >
+          {item.checked && <Text style={{ color: "#fff", fontSize: 11, fontFamily: "DMSans_700Bold" }}>✓</Text>}
+        </Pressable>
+
+        {/* Content */}
+        <View style={{ flex: 1 }}>
+          <View style={{ flexDirection: "row", alignItems: "flex-start", justifyContent: "space-between", gap: 8 }}>
+            <View style={{ flex: 1 }}>
+              <Text style={{
+                fontSize: 14, fontFamily: "DMSans_600SemiBold",
+                color: item.checked ? colors.sage : colors.forest,
+                textDecorationLine: item.checked ? "line-through" : "none",
+              }} numberOfLines={2}>
+                {item.product_type}
+              </Text>
+              {item.npk && (
+                <View style={{ alignSelf: "flex-start", marginTop: 4, paddingHorizontal: 8, paddingVertical: 2,
+                  borderRadius: 12, backgroundColor: "#f5e6c0" }}>
+                  <Text style={{ fontSize: 10, fontFamily: "DMSans_600SemiBold", color: "#8a5e1a" }}>
+                    NPK {item.npk}
+                  </Text>
+                </View>
+              )}
+            </View>
+            <Pressable onPress={() => setExpanded(v => !v)} style={{ padding: 2 }}>
+              <Feather name={expanded ? "chevron-down" : "chevron-right"} size={16} color={colors.sage} />
+            </Pressable>
+          </View>
+
+          {/* Plant pills — grouped by plant that needs this product */}
+          <ScrollView horizontal showsHorizontalScrollIndicator={false}
+            style={{ marginTop: 8 }}
+            contentContainerStyle={{ gap: 4 }}>
+            {item.plants.slice(0, 6).map(p => (
+              <View key={p.plant_id} style={{
+                flexDirection: "row", alignItems: "center", gap: 4,
+                paddingHorizontal: 8, paddingVertical: 3,
+                borderRadius: 20, backgroundColor: "#e8f0e8",
+              }}>
+                <Text style={{ fontSize: 9 }}>🌿</Text>
+                <Text style={{ fontSize: 10, fontFamily: "DMSans_500Medium", color: colors.forest }}>
+                  {p.plant_name}
+                </Text>
+              </View>
+            ))}
+            {item.plants.length > 6 && (
+              <View style={{ paddingHorizontal: 8, paddingVertical: 3, borderRadius: 20, backgroundColor: "#e8f0e8" }}>
+                <Text style={{ fontSize: 10, fontFamily: "DMSans_400Regular", color: colors.sage }}>
+                  +{item.plants.length - 6} more
+                </Text>
+              </View>
+            )}
+          </ScrollView>
+        </View>
       </View>
-      <View style={{ alignItems: "center", gap: 6 }}>
-        <Text style={{ fontSize: 18, fontFamily: "DMSans_600SemiBold", color: colors.forest }}>Shopping List</Text>
-        <Text style={{ fontSize: 14, fontFamily: "DMSans_400Regular", color: colors.sage, textAlign: "center", lineHeight: 21 }}>
-          See exactly what fertilisers and supplies to buy for all your plants, sorted by urgency.
-        </Text>
-      </View>
+
+      {/* Expanded details */}
+      {expanded && (
+        <View style={{ borderTopWidth: 1, borderTopColor: "#e2ddd6", padding: 14, gap: 12 }}>
+          {item.application_method ? (
+            <View>
+              <Text style={{ fontSize: 10, fontFamily: "DMSans_600SemiBold", color: colors.sage,
+                textTransform: "uppercase", letterSpacing: 0.8, marginBottom: 3 }}>How to apply</Text>
+              <Text style={{ fontSize: 12, fontFamily: "DMSans_400Regular", color: colors.forest, lineHeight: 18 }}>
+                {item.application_method}
+              </Text>
+            </View>
+          ) : null}
+          {item.rationale ? (
+            <View>
+              <Text style={{ fontSize: 10, fontFamily: "DMSans_600SemiBold", color: colors.sage,
+                textTransform: "uppercase", letterSpacing: 0.8, marginBottom: 3 }}>Why</Text>
+              <Text style={{ fontSize: 12, fontFamily: "DMSans_400Regular", color: colors.sage,
+                fontStyle: "italic", lineHeight: 18 }}>
+                {item.rationale}
+              </Text>
+            </View>
+          ) : null}
+          {item.organic_alternatives?.length > 0 && (
+            <View>
+              <Text style={{ fontSize: 10, fontFamily: "DMSans_600SemiBold", color: colors.sage,
+                textTransform: "uppercase", letterSpacing: 0.8, marginBottom: 6 }}>Organic options</Text>
+              <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 4 }}>
+                {item.organic_alternatives.map((alt, i) => (
+                  <View key={i} style={{ paddingHorizontal: 8, paddingVertical: 3, borderRadius: 12, backgroundColor: "#d4e6d5" }}>
+                    <Text style={{ fontSize: 10, fontFamily: "DMSans_400Regular", color: colors.forest }}>{alt}</Text>
+                  </View>
+                ))}
+              </View>
+            </View>
+          )}
+          {/* Per-plant amounts */}
+          {item.plants.filter(p => p.amount_per_plant).map(p => (
+            <Text key={p.plant_id} style={{ fontSize: 11, fontFamily: "DMSans_400Regular", color: colors.sage }}>
+              {p.plant_name}: {p.amount_per_plant}{p.frequency ? ` · ${p.frequency}` : ""}
+            </Text>
+          ))}
+        </View>
+      )}
     </View>
+  );
+}
+
+function ShoppingSection({
+  urgency, items, onToggle,
+}: {
+  urgency: "now" | "soon" | "later";
+  items: ShoppingItemData[];
+  onToggle: (id: string, checked: boolean) => void;
+}) {
+  const [collapsed, setCollapsed] = useState(false);
+  const cfg = URGENCY_CONFIG[urgency];
+  if (!items.length) return null;
+  const unchecked = items.filter(i => !i.checked).length;
+
+  return (
+    <View style={{ marginBottom: 8 }}>
+      <Pressable onPress={() => setCollapsed(v => !v)}
+        style={{ flexDirection: "row", alignItems: "center", justifyContent: "space-between", marginBottom: 10 }}>
+        <View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
+          <View style={{ paddingHorizontal: 12, paddingVertical: 4, borderRadius: 20,
+            backgroundColor: cfg.bg, borderWidth: 1, borderColor: cfg.border }}>
+            <Text style={{ fontSize: 12, fontFamily: "DMSans_600SemiBold", color: cfg.color }}>{cfg.label}</Text>
+          </View>
+          <Text style={{ fontSize: 12, fontFamily: "DMSans_400Regular", color: "#8aab8c" }}>
+            {unchecked} item{unchecked !== 1 ? "s" : ""}
+          </Text>
+        </View>
+        <Feather name={collapsed ? "chevron-right" : "chevron-down"} size={16} color="#8aab8c" />
+      </Pressable>
+
+      {!collapsed && items.map(item => (
+        <ShoppingItemCard key={item.id} item={item} onToggle={onToggle} />
+      ))}
+    </View>
+  );
+}
+
+function ShoppingTab({ colors }: { colors: ReturnType<typeof useColors> }) {
+  const qc = useQueryClient();
+  const { data, isLoading } = useGetShoppingList({
+    query: { queryKey: getGetShoppingListQueryKey() },
+  });
+  const { mutate: toggleItem } = useToggleShoppingItem();
+
+  const list = data?.shopping_list as ShoppingListData | null | undefined;
+
+  const handleToggle = (itemId: string, checked: boolean) => {
+    toggleItem(
+      { data: { item_id: itemId, checked } },
+      { onSuccess: () => qc.invalidateQueries({ queryKey: getGetShoppingListQueryKey() }) }
+    );
+  };
+
+  if (isLoading) {
+    return (
+      <View style={{ flex: 1, gap: 12, padding: 16 }}>
+        {[1, 2, 3].map(i => (
+          <View key={i} style={{ height: 80, borderRadius: 16, backgroundColor: "#f0ece5" }} />
+        ))}
+      </View>
+    );
+  }
+
+  if (!list) {
+    return (
+      <View style={{ flex: 1, alignItems: "center", justifyContent: "center", padding: 32, gap: 16 }}>
+        <View style={{ width: 64, height: 64, borderRadius: 32, backgroundColor: "#e8f0e8",
+          alignItems: "center", justifyContent: "center" }}>
+          <Feather name="shopping-cart" size={28} color="#8aab8c" />
+        </View>
+        <View style={{ alignItems: "center", gap: 6 }}>
+          <Text style={{ fontSize: 18, fontFamily: "DMSans_600SemiBold", color: colors.forest }}>No shopping needed yet</Text>
+          <Text style={{ fontSize: 13, fontFamily: "DMSans_400Regular", color: colors.sage, textAlign: "center", lineHeight: 20 }}>
+            Add plants and generate care schedules to see what supplies to buy.
+          </Text>
+        </View>
+      </View>
+    );
+  }
+
+  if (list.total_items === 0) {
+    return (
+      <View style={{ flex: 1, alignItems: "center", justifyContent: "center", padding: 32, gap: 8 }}>
+        <Text style={{ fontSize: 32 }}>✅</Text>
+        <Text style={{ fontSize: 18, fontFamily: "DMSans_600SemiBold", color: colors.forest }}>You're all stocked up!</Text>
+        <Text style={{ fontSize: 13, fontFamily: "DMSans_400Regular", color: colors.sage }}>No purchases needed right now.</Text>
+      </View>
+    );
+  }
+
+  return (
+    <ScrollView showsVerticalScrollIndicator={false}
+      contentContainerStyle={{ padding: 16, paddingBottom: 120 }}>
+      {/* Summary */}
+      <View style={{ flexDirection: "row", alignItems: "center", justifyContent: "space-between", marginBottom: 16 }}>
+        <Text style={{ fontSize: 13, fontFamily: "DMSans_400Regular", color: colors.sage }}>
+          {list.total_items} item{list.total_items !== 1 ? "s" : ""} · {list.current_season} season
+        </Text>
+        <Feather name="shopping-cart" size={18} color="#c4622d" />
+      </View>
+
+      <ShoppingSection urgency="now"   items={list.sections.buy_now   ?? []} onToggle={handleToggle} />
+      <ShoppingSection urgency="soon"  items={list.sections.buy_soon  ?? []} onToggle={handleToggle} />
+      <ShoppingSection urgency="later" items={list.sections.plan_ahead ?? []} onToggle={handleToggle} />
+    </ScrollView>
   );
 }
 

@@ -841,7 +841,7 @@ function PlantTray({ allPlants, positions, selectedPlantId, onSelect, colors }: 
   const placedIds = new Set(positions.map(p => p.plantId));
 
   return (
-    <View style={{ borderTopWidth: 1, borderTopColor: "#e0d8cc", backgroundColor: "#faf6ef" }}>
+    <View style={{ borderTopWidth: 1, borderTopColor: "#e0d8cc", backgroundColor: "#faf6ef", paddingBottom: 4 }}>
       <View style={{ flexDirection: "row", alignItems: "center", paddingHorizontal: 12, paddingTop: 8 }}>
         <Text style={{ fontSize: 10, fontFamily: "DMSans_600SemiBold", color: colors.sage,
           textTransform: "uppercase", letterSpacing: 0.8, flex: 1 }}>
