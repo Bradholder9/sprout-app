@@ -3,7 +3,7 @@ import { ClerkProvider, SignIn, SignUp, useClerk, useUser, Show } from "@clerk/r
 import { publishableKeyFromHost } from "@clerk/react/internal";
 import { shadcn } from "@clerk/themes";
 import { Switch, Route, useLocation, Router as WouterRouter, Redirect } from "wouter";
-import { queryClient } from "./lib/queryClient";
+import { queryClient, setUnauthorizedHandler } from "./lib/queryClient";
 import { QueryClientProvider, useQueryClient } from "@tanstack/react-query";
 import { Toaster } from "@/components/ui/toaster";
 import { TooltipProvider } from "@/components/ui/tooltip";
@@ -110,6 +110,20 @@ function ClerkQueryClientCacheInvalidator() {
     });
     return unsubscribe;
   }, [addListener, queryClientRef]);
+
+  return null;
+}
+
+function UnauthorizedRedirectHandler() {
+  const [, setLocation] = useLocation();
+  const { signOut } = useClerk();
+
+  useEffect(() => {
+    setUnauthorizedHandler(() => {
+      signOut().then(() => setLocation("/sign-in"));
+    });
+    return () => setUnauthorizedHandler(() => {});
+  }, [setLocation, signOut]);
 
   return null;
 }
@@ -226,6 +240,7 @@ function ClerkProviderWithRoutes() {
     >
       <QueryClientProvider client={queryClient}>
         <ClerkQueryClientCacheInvalidator />
+        <UnauthorizedRedirectHandler />
         <TooltipProvider>
           <AppRouter />
           <Toaster />

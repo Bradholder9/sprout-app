@@ -46,7 +46,7 @@ function LocationBottomSheet({ onClose, onSaved }: { onClose: () => void; onSave
       {
         onSuccess: () => { queryClient.invalidateQueries({ queryKey: getGetMeQueryKey() }); toast({ title: "Location updated." }); onSaved(); },
         onError: (err: unknown) => {
-          const msg = (err as { response?: { data?: { error?: string } } })?.response?.data?.error ?? "We couldn't find that location — check the spelling and try again.";
+          const msg = (err as { data?: { error?: string } })?.data?.error ?? "We couldn't find that location — check the spelling and try again.";
           setLocationError(msg);
         },
       },

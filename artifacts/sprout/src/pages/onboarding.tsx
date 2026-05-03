@@ -96,7 +96,7 @@ export default function Onboarding() {
           queryClient.invalidateQueries({ queryKey: getGetMeQueryKey() });
         },
         onError: (err: unknown) => {
-          const msg = (err as { response?: { data?: { error?: string } } })?.response?.data?.error
+          const msg = (err as { data?: { error?: string } })?.data?.error
             ?? "We couldn't find that location — check the spelling and try again.";
           setLocationError(msg);
         },
