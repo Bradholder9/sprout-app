@@ -6,6 +6,7 @@ import {
   getListPlantsQueryKey,
   getListTasksQueryKey,
 } from "@workspace/api-client-react";
+import GardenMapScreen from "@/components/GardenMap";
 import type { Plant, Task } from "@workspace/api-client-react";
 import { Feather } from "@expo/vector-icons";
 import { Image } from "expo-image";
@@ -769,18 +770,8 @@ function CalendarTab({ colors }: { colors: ReturnType<typeof useColors> }) {
 
 // ── Map tab ────────────────────────────────────────────────────────────────────
 
-function MapTab({ colors }: { colors: ReturnType<typeof useColors> }) {
-  return (
-    <View style={{ flex: 1, alignItems: "center", justifyContent: "center", paddingHorizontal: 32, gap: 12 }}>
-      <View style={{ width: 64, height: 64, borderRadius: 32, backgroundColor: colors.sageLight, alignItems: "center", justifyContent: "center" }}>
-        <Feather name="map" size={28} color={colors.sage} />
-      </View>
-      <Text style={{ fontSize: 18, fontFamily: "DMSans_600SemiBold", color: colors.forest, textAlign: "center" }}>Garden Map</Text>
-      <Text style={{ fontSize: 14, fontFamily: "DMSans_400Regular", color: colors.sage, textAlign: "center", lineHeight: 21 }}>
-        Open the web app to arrange plants visually on your garden map.
-      </Text>
-    </View>
-  );
+function MapTab() {
+  return <GardenMapScreen />;
 }
 
 // ── Shopping tab ───────────────────────────────────────────────────────────────
@@ -840,7 +831,7 @@ export default function GardenScreen() {
 
       {/* Tab content */}
       <View style={[styles.content, { paddingBottom: bottomPad + 80 }]}>
-        {activeTab === "Map"      && <MapTab colors={colors} />}
+        {activeTab === "Map"      && <MapTab />}
         {activeTab === "List"     && <ListTab />}
         {activeTab === "Calendar" && <CalendarTab colors={colors} />}
         {activeTab === "Shopping" && <ShoppingTab colors={colors} />}
