@@ -1,14 +1,22 @@
-import { useListPlants } from "@workspace/api-client-react";
+import {
+  useListPlants,
+  useListTasks,
+  useDeletePlant,
+  useGetMe,
+  getListPlantsQueryKey,
+  getListTasksQueryKey,
+} from "@workspace/api-client-react";
+import type { Plant, Task } from "@workspace/api-client-react";
 import { Feather } from "@expo/vector-icons";
 import { Image } from "expo-image";
 import { router } from "expo-router";
-import React from "react";
+import React, { useState } from "react";
 import {
   ActivityIndicator,
-  FlatList,
+  Alert,
   Platform,
   Pressable,
-  RefreshControl,
+  ScrollView,
   StyleSheet,
   Text,
   View,
@@ -17,266 +25,914 @@ import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { useQueryClient } from "@tanstack/react-query";
 
 import { useColors } from "@/hooks/useColors";
-import type { Plant } from "@workspace/api-client-react";
 
-function PlantCard({ plant }: { plant: Plant }) {
+// ── Types ──────────────────────────────────────────────────────────────────────
+
+const GARDEN_TABS = ["Map", "List", "Calendar", "Shopping"] as const;
+type GardenTab = (typeof GARDEN_TABS)[number];
+const PLANT_FILTERS = ["All", "Indoor", "Outdoor", "Needs attention"] as const;
+type PlantFilter = (typeof PLANT_FILTERS)[number];
+
+interface ClimateProfile {
+  zone?: string;
+  lastFrost?: string | null;
+  lastFrostSafe?: string | null;
+  firstFrost?: string | null;
+  growingSeasonDays?: number;
+  frostFree?: boolean;
+}
+
+// ── Helpers ────────────────────────────────────────────────────────────────────
+
+function todayStr() {
+  return new Date().toISOString().split("T")[0];
+}
+
+function fmtDate(d: Date, opts: Intl.DateTimeFormatOptions) {
+  return d.toLocaleDateString("en-US", opts);
+}
+
+function addDays(d: Date, n: number): Date {
+  const r = new Date(d);
+  r.setDate(r.getDate() + n);
+  return r;
+}
+
+function getWeekBounds(offset = 0) {
+  const today = new Date();
+  const dow = today.getDay();
+  const monday = new Date(today);
+  monday.setDate(today.getDate() - (dow === 0 ? 6 : dow - 1) + offset * 7);
+  monday.setHours(0, 0, 0, 0);
+  const sunday = addDays(monday, 6);
+  return { start: monday, end: sunday };
+}
+
+function dateKey(d: Date) {
+  return d.toISOString().split("T")[0];
+}
+
+function diffDays(a: Date, b: Date) {
+  return Math.round((a.getTime() - b.getTime()) / 86400000);
+}
+
+function taskEmoji(type: string) {
+  if (type === "watering") return "💧";
+  if (type === "fertilizing") return "🌿";
+  if (type === "pruning") return "✂️";
+  return "🌱";
+}
+
+function formatMMDD(mmdd: string | null | undefined): string | null {
+  if (!mmdd) return null;
+  const m = mmdd.match(/^(\d{1,2})-(\d{2})$/);
+  if (!m) return mmdd;
+  const d = new Date(new Date().getFullYear(), parseInt(m[1]) - 1, parseInt(m[2]));
+  return fmtDate(d, { month: "short", day: "numeric" });
+}
+
+function buildWateringSummary(rows: { name: string; days: Set<string> }[]): string {
+  if (rows.length === 0) return "";
+  const dayLabel = (s: Set<string>) =>
+    Array.from(s).sort().map(d =>
+      new Date(d + "T12:00:00").toLocaleDateString("en-US", { weekday: "short" }).slice(0, 3)
+    ).join(", ");
+  if (rows.length === 1) return `${rows[0].name}: ${dayLabel(rows[0].days)}`;
+  const first = dayLabel(rows[0].days);
+  const same = rows.filter(r => dayLabel(r.days) === first);
+  const diff = rows.filter(r => dayLabel(r.days) !== first);
+  if (same.length >= rows.length - 1) {
+    const base = `Most plants: ${first}`;
+    return diff.length > 0 ? base + ` · ${diff.map(r => `${r.name}: ${dayLabel(r.days)}`).join(" · ")}` : base;
+  }
+  return rows.map(r => `${r.name}: ${dayLabel(r.days)}`).join(" · ");
+}
+
+// ── Shared UI pieces ───────────────────────────────────────────────────────────
+
+function SectionLabel({ children, colors }: { children: string; colors: ReturnType<typeof useColors> }) {
+  return (
+    <Text style={{ fontSize: 10, fontFamily: "DMSans_600SemiBold", color: colors.sage, textTransform: "uppercase", letterSpacing: 0.8, marginBottom: 6 }}>
+      {children}
+    </Text>
+  );
+}
+
+// ── List tab ───────────────────────────────────────────────────────────────────
+
+function PlantCard({ plant, onDelete }: { plant: Plant; onDelete: (id: number) => void }) {
   const colors = useColors();
+  const [confirmDelete, setConfirmDelete] = useState(false);
 
-  const displayName = plant.nickname ?? plant.commonName;
-  const subName = plant.nickname ? plant.commonName : plant.scientificName;
-
-  const nextTask = plant.nextTask?.dueDate
-    ? (() => {
-        const d = new Date(plant.nextTask!.dueDate + "T12:00:00");
-        const today = new Date();
-        today.setHours(0, 0, 0, 0);
-        d.setHours(0, 0, 0, 0);
-        const diff = Math.round((d.getTime() - today.getTime()) / 86400000);
-        const label = plant.nextTask!.taskType.charAt(0).toUpperCase() + plant.nextTask!.taskType.slice(1);
-        if (diff < 0) return { label: `${label} overdue`, urgent: true };
-        if (diff === 0) return { label: `${label} today`, urgent: true };
-        if (diff === 1) return { label: `${label} tomorrow`, urgent: false };
-        return { label: `${label} in ${diff}d`, urgent: false };
-      })()
-    : null;
+  if (confirmDelete) {
+    return (
+      <View style={[styles.gridCard, { backgroundColor: colors.card, borderColor: colors.border, justifyContent: "center", alignItems: "center", gap: 10, padding: 14 }]}>
+        <Text style={[styles.cardName, { color: colors.forest, textAlign: "center", fontSize: 12 }]} numberOfLines={2}>
+          Remove {plant.nickname ?? plant.commonName}?
+        </Text>
+        <Text style={{ fontSize: 10, color: colors.mutedForeground, textAlign: "center", fontFamily: "DMSans_400Regular" }}>
+          Deletes all tasks and schedule data.
+        </Text>
+        <View style={{ flexDirection: "row", gap: 6, width: "100%" }}>
+          <Pressable
+            style={[styles.confirmBtn, { borderWidth: 1, borderColor: colors.border, flex: 1 }]}
+            onPress={() => setConfirmDelete(false)}
+          >
+            <Text style={{ fontSize: 12, fontFamily: "DMSans_400Regular", color: colors.sage }}>Cancel</Text>
+          </Pressable>
+          <Pressable
+            style={[styles.confirmBtn, { backgroundColor: "#c4622d", flex: 1 }]}
+            onPress={() => { setConfirmDelete(false); onDelete(plant.id); }}
+          >
+            <Text style={{ fontSize: 12, fontFamily: "DMSans_400Regular", color: "#f4ede0" }}>Delete</Text>
+          </Pressable>
+        </View>
+      </View>
+    );
+  }
 
   return (
     <Pressable
-      style={({ pressed }) => [
-        styles.plantCard,
-        {
-          backgroundColor: colors.card,
-          borderColor: colors.border,
-          opacity: pressed ? 0.88 : 1,
-        },
-      ]}
+      style={({ pressed }) => [styles.gridCard, { backgroundColor: colors.card, borderColor: colors.border, opacity: pressed ? 0.88 : 1 }]}
       onPress={() => router.push(`/plant/${plant.id}`)}
     >
-      {plant.displayPhotoUrl ? (
-        <Image
-          source={{ uri: plant.displayPhotoUrl }}
-          style={styles.plantPhoto}
-          contentFit="cover"
-        />
-      ) : (
-        <View style={[styles.plantPhoto, { backgroundColor: colors.sageLight }]}>
-          <Feather name="feather" size={26} color={colors.sage} />
-        </View>
-      )}
-
-      <View style={styles.plantInfo}>
-        <Text style={[styles.plantName, { color: colors.forest }]} numberOfLines={1}>
-          {displayName}
+      <View style={{ position: "relative" }}>
+        {plant.displayPhotoUrl ? (
+          <Image source={{ uri: plant.displayPhotoUrl }} style={styles.gridPhoto} contentFit="cover" />
+        ) : (
+          <View style={[styles.gridPhoto, { backgroundColor: colors.sageLight, alignItems: "center", justifyContent: "center" }]}>
+            <Feather name="feather" size={28} color={colors.sage} />
+          </View>
+        )}
+        {plant.locationType ? (
+          <View style={[styles.locationBadge, { backgroundColor: colors.forest }]}>
+            <Text style={{ fontSize: 9, fontFamily: "DMSans_500Medium", color: "#f4ede0", textTransform: "capitalize" }}>
+              {plant.locationType}
+            </Text>
+          </View>
+        ) : null}
+        <Pressable
+          style={styles.deleteIcon}
+          onPress={() => setConfirmDelete(true)}
+          hitSlop={8}
+        >
+          <Feather name="trash-2" size={12} color="#c4622d" />
+        </Pressable>
+      </View>
+      <View style={{ padding: 10 }}>
+        <Text style={[styles.cardName, { color: colors.forest }]} numberOfLines={1}>
+          {plant.nickname ?? plant.commonName}
         </Text>
-        {subName ? (
-          <Text style={[styles.plantSub, { color: colors.mutedForeground }]} numberOfLines={1}>
-            {subName}
+        {plant.scientificName ? (
+          <Text style={[styles.cardSci, { color: colors.mutedForeground }]} numberOfLines={1}>
+            {plant.scientificName}
           </Text>
         ) : null}
-
-        <View style={styles.plantMeta}>
-          {plant.locationType ? (
-            <View style={[styles.metaBadge, { backgroundColor: colors.sageLight }]}>
-              <Feather
-                name={plant.locationType === "indoor" ? "home" : "sun"}
-                size={11}
-                color={colors.sage}
-              />
-              <Text style={[styles.metaBadgeText, { color: colors.sage }]}>
-                {plant.locationType.charAt(0).toUpperCase() + plant.locationType.slice(1)}
-              </Text>
-            </View>
-          ) : null}
-
-          {nextTask ? (
-            <View
-              style={[
-                styles.metaBadge,
-                {
-                  backgroundColor: nextTask.urgent ? "#fdeaea" : colors.waterBlue,
-                },
-              ]}
-            >
-              <Feather
-                name="droplet"
-                size={11}
-                color={nextTask.urgent ? "#c0572a" : "#4da6c8"}
-              />
-              <Text
-                style={[
-                  styles.metaBadgeText,
-                  { color: nextTask.urgent ? "#c0572a" : "#4da6c8" },
-                ]}
-              >
-                {nextTask.label}
-              </Text>
-            </View>
-          ) : null}
-        </View>
+        {plant.nextTask ? (
+          <View style={{ flexDirection: "row", alignItems: "center", gap: 4, marginTop: 6 }}>
+            <Text style={{ fontSize: 11 }}>{taskEmoji(plant.nextTask.taskType)}</Text>
+            <Text style={{ fontSize: 10, color: colors.sage, fontFamily: "DMSans_400Regular", flexShrink: 1 }} numberOfLines={1}>
+              {plant.nextTask.taskTitle}
+            </Text>
+          </View>
+        ) : null}
       </View>
-
-      <Feather name="chevron-right" size={18} color={colors.border} />
     </Pressable>
   );
 }
 
-export default function GardenScreen() {
+function AddPlantCard() {
   const colors = useColors();
-  const insets = useSafeAreaInsets();
+  return (
+    <Pressable
+      style={({ pressed }) => [styles.gridCard, { borderStyle: "dashed", borderColor: colors.sage, backgroundColor: colors.cream, opacity: pressed ? 0.7 : 1, alignItems: "center", justifyContent: "center", minHeight: 185 }]}
+      onPress={() => router.push("/add-plant")}
+    >
+      <Text style={{ fontSize: 28, color: colors.sage, fontFamily: "DMSans_700Bold" }}>+</Text>
+      <Text style={{ fontSize: 13, color: colors.sage, fontFamily: "DMSans_400Regular", marginTop: 4 }}>Add a plant</Text>
+    </Pressable>
+  );
+}
+
+function ListTab() {
+  const colors = useColors();
   const qc = useQueryClient();
-  const [refreshing, setRefreshing] = React.useState(false);
+  const [filter, setFilter] = useState<PlantFilter>("All");
+  const [refreshing, setRefreshing] = useState(false);
 
-  const { data: plants, isLoading } = useListPlants();
+  const params = (() => {
+    if (filter === "Indoor") return { locationType: "indoor" };
+    if (filter === "Outdoor") return { locationType: "outdoor" };
+    if (filter === "Needs attention") return { needsAttention: true };
+    return {};
+  })();
+  const { data: plants, isLoading } = useListPlants(params, {
+    query: { queryKey: getListPlantsQueryKey(params) },
+  });
+  const { mutate: deletePlant } = useDeletePlant();
 
-  const onRefresh = async () => {
-    setRefreshing(true);
-    await qc.invalidateQueries({ queryKey: ["/api/plants"] });
-    setRefreshing(false);
+  const handleDelete = (plantId: number) => {
+    deletePlant({ plantId }, {
+      onSuccess: () => {
+        qc.invalidateQueries({ queryKey: getListPlantsQueryKey({}) });
+        qc.invalidateQueries({ queryKey: getListPlantsQueryKey(params) });
+      },
+    });
   };
 
-  const topPad =
-    Platform.OS === "web" ? Math.max(insets.top, 67) : insets.top;
-  const bottomPad =
-    Platform.OS === "web" ? Math.max(insets.bottom, 34) : insets.bottom;
+  const rows: (Plant | "add")[] = [...(plants ?? []), "add"];
+  const pairs: (Plant | "add")[][] = [];
+  for (let i = 0; i < rows.length; i += 2) pairs.push(rows.slice(i, i + 2));
 
   return (
-    <View style={[styles.container, { backgroundColor: colors.background }]}>
-      <View
-        style={[
-          styles.headerBar,
-          { paddingTop: topPad + 16, borderBottomColor: colors.border },
-        ]}
-      >
-        <Text style={[styles.headerTitle, { color: colors.forest }]}>Garden</Text>
-        <Text style={[styles.headerCount, { color: colors.mutedForeground }]}>
-          {plants?.length ?? 0} plants
-        </Text>
-      </View>
+    <ScrollView
+      showsVerticalScrollIndicator={false}
+      contentContainerStyle={{ paddingBottom: 16 }}
+    >
+      {/* Filter chips */}
+      <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ paddingHorizontal: 16, paddingVertical: 12, gap: 8 }}>
+        {PLANT_FILTERS.map(f => (
+          <Pressable
+            key={f}
+            onPress={() => setFilter(f)}
+            style={[styles.filterChip, filter === f ? { backgroundColor: colors.forest } : { borderWidth: 1, borderColor: colors.border }]}
+          >
+            <Text style={{ fontSize: 13, fontFamily: "DMSans_400Regular", color: filter === f ? "#f4ede0" : colors.sage }}>
+              {f}
+            </Text>
+          </Pressable>
+        ))}
+      </ScrollView>
 
       {isLoading ? (
         <ActivityIndicator color={colors.sage} style={{ marginTop: 40 }} />
-      ) : (plants?.length ?? 0) === 0 ? (
-        <View style={styles.emptyState}>
-          <Feather name="feather" size={40} color={colors.sage} />
-          <Text style={[styles.emptyTitle, { color: colors.forest }]}>
-            No plants yet
-          </Text>
-          <Text style={[styles.emptyText, { color: colors.mutedForeground }]}>
-            Add plants via the web app to get started.
-          </Text>
-        </View>
       ) : (
-        <FlatList
-          data={plants}
-          keyExtractor={(p) => String(p.id)}
-          renderItem={({ item }) => <PlantCard plant={item} />}
-          contentContainerStyle={[
-            styles.listContent,
-            { paddingBottom: bottomPad + 100 },
-          ]}
-          showsVerticalScrollIndicator={false}
-          refreshControl={
-            <RefreshControl
-              refreshing={refreshing}
-              onRefresh={onRefresh}
-              tintColor={colors.sage}
-            />
-          }
-          scrollEnabled={!!plants?.length}
-        />
+        <View style={{ paddingHorizontal: 16, gap: 10 }}>
+          {pairs.map((pair, i) => (
+            <View key={i} style={{ flexDirection: "row", gap: 10 }}>
+              {pair.map((item, j) =>
+                item === "add"
+                  ? <View key="add" style={{ flex: 1 }}><AddPlantCard /></View>
+                  : <View key={item.id} style={{ flex: 1 }}><PlantCard plant={item} onDelete={handleDelete} /></View>
+              )}
+              {pair.length === 1 && <View style={{ flex: 1 }} />}
+            </View>
+          ))}
+          {(!plants || plants.length === 0) && (
+            <Text style={{ fontSize: 13, color: colors.sage, fontFamily: "DMSans_400Regular", textAlign: "center", paddingTop: 8 }}>
+              No plants yet — add one above to get started.
+            </Text>
+          )}
+        </View>
+      )}
+    </ScrollView>
+  );
+}
+
+// ── Calendar tab — week view ───────────────────────────────────────────────────
+
+function NextUpRow({ emoji, label, task, colors }: {
+  emoji: string;
+  label: string;
+  task?: { plantName?: string | null; taskTitle: string; dueDate: string } | null;
+  colors: ReturnType<typeof useColors>;
+}) {
+  return (
+    <View style={[styles.card, { backgroundColor: "#faf6ef", borderColor: "#e0d8cc" }]}>
+      <Text style={{ fontSize: 10, fontFamily: "DMSans_600SemiBold", color: colors.sage, textTransform: "uppercase", letterSpacing: 0.7, marginBottom: 4 }}>
+        {emoji} {label} — nothing this week
+      </Text>
+      {task ? (
+        <Text style={{ fontSize: 12, fontFamily: "DMSans_400Regular", color: colors.forest }}>
+          Next: {task.plantName ? `${task.plantName} · ` : ""}{task.taskTitle} · {new Date(task.dueDate + "T12:00:00").toLocaleDateString("en-US", { month: "short", day: "numeric" })}
+        </Text>
+      ) : (
+        <Text style={{ fontSize: 11, fontFamily: "DMSans_400Regular", color: colors.sage, fontStyle: "italic" }}>
+          Nothing scheduled — schedule will update as the season progresses
+        </Text>
       )}
     </View>
   );
 }
 
+function WateringGrid({ rows, days, colors }: {
+  rows: { name: string; days: Set<string> }[];
+  days: Date[];
+  colors: ReturnType<typeof useColors>;
+}) {
+  const today = todayStr();
+  return (
+    <View style={{ borderRadius: 12, borderWidth: 1, borderColor: colors.border, overflow: "hidden", marginTop: 10 }}>
+      {/* Header row */}
+      <View style={{ flexDirection: "row", borderBottomWidth: 1, borderBottomColor: colors.border }}>
+        <View style={{ flex: 2, padding: 8 }} />
+        {days.map(d => {
+          const ds = dateKey(d);
+          return (
+            <View key={ds} style={[{ flex: 1, alignItems: "center", paddingVertical: 8 }, ds === today ? { backgroundColor: "#ddf0f7" } : {}]}>
+              <Text style={{ fontSize: 9, fontFamily: "DMSans_500Medium", color: colors.sage, textTransform: "uppercase" }}>
+                {d.toLocaleDateString("en-US", { weekday: "short" }).slice(0, 2)}
+              </Text>
+            </View>
+          );
+        })}
+      </View>
+      {rows.map((row, i) => (
+        <View key={i} style={[{ flexDirection: "row" }, i < rows.length - 1 ? { borderBottomWidth: 1, borderBottomColor: colors.border } : {}]}>
+          <View style={{ flex: 2, paddingHorizontal: 10, paddingVertical: 8, justifyContent: "center" }}>
+            <Text style={{ fontSize: 11, color: colors.sage, fontFamily: "DMSans_400Regular" }} numberOfLines={1}>{row.name}</Text>
+          </View>
+          {days.map(d => {
+            const ds = dateKey(d);
+            return (
+              <View key={ds} style={[{ flex: 1, alignItems: "center", paddingVertical: 8 }, ds === today ? { backgroundColor: "#ddf0f7" } : {}]}>
+                {row.days.has(ds) ? <Text style={{ fontSize: 12 }}>💧</Text> : null}
+              </View>
+            );
+          })}
+        </View>
+      ))}
+    </View>
+  );
+}
+
+function ThisWeekView({ colors }: { colors: ReturnType<typeof useColors> }) {
+  const today = new Date();
+  const todayISO = todayStr();
+  const { start: weekStart, end: weekEnd } = getWeekBounds(0);
+  const { start: nextStart, end: nextEnd } = getWeekBounds(1);
+
+  const weekStartStr = dateKey(weekStart);
+  const weekEndStr = dateKey(weekEnd);
+  const nextStartStr = dateKey(nextStart);
+  const nextEndStr = dateKey(nextEnd);
+  const farOutStr = dateKey(addDays(today, 90));
+
+  const [showNext, setShowNext] = useState(false);
+  const [showWaterGrid, setShowWaterGrid] = useState(false);
+  const [showNextWaterGrid, setShowNextWaterGrid] = useState(false);
+
+  const { data: weekTasks = [] } = useListTasks(
+    { dateFrom: weekStartStr, dateTo: weekEndStr, limit: 200 },
+    { query: { queryKey: getListTasksQueryKey({ dateFrom: weekStartStr, dateTo: weekEndStr, limit: 200 }) } }
+  );
+  const { data: nextTasks = [] } = useListTasks(
+    { dateFrom: nextStartStr, dateTo: nextEndStr, limit: 100 },
+    { query: { queryKey: getListTasksQueryKey({ dateFrom: nextStartStr, dateTo: nextEndStr, limit: 100 }), enabled: showNext } }
+  );
+  const { data: futureTasks = [] } = useListTasks(
+    { dateFrom: weekEndStr, dateTo: farOutStr, limit: 40 },
+    { query: { queryKey: getListTasksQueryKey({ dateFrom: weekEndStr, dateTo: farOutStr, limit: 40 }) } }
+  );
+  const { data: me } = useGetMe();
+
+  const weekDays = Array.from({ length: 7 }, (_, i) => addDays(weekStart, i));
+  const nextWeekDays = Array.from({ length: 7 }, (_, i) => addDays(nextStart, i));
+
+  const wateringTasks = weekTasks.filter(t => t.taskType === "watering");
+  const feedingTasks = weekTasks.filter(t => t.taskType === "fertilizing");
+  const pruningTasks = weekTasks.filter(t => t.taskType === "pruning");
+  const milestoneTasks = weekTasks.filter(t => t.isMilestone === 1);
+  const seasonalTasks = weekTasks.filter(
+    t => t.taskType !== "watering" && t.taskType !== "fertilizing" && t.taskType !== "pruning" && !t.isMilestone
+  );
+
+  const nextUpFeeding = futureTasks.find(t => t.taskType === "fertilizing" && t.dueDate > weekEndStr) ?? null;
+  const nextUpPruning = futureTasks.find(t => t.taskType === "pruning" && t.dueDate > weekEndStr) ?? null;
+  const nextWaterTasks = nextTasks.filter(t => t.taskType === "watering");
+  const nextUpFeedingNext = futureTasks.find(t => t.taskType === "fertilizing" && t.dueDate > nextEndStr) ?? null;
+  const nextUpPruningNext = futureTasks.find(t => t.taskType === "pruning" && t.dueDate > nextEndStr) ?? null;
+
+  function buildWateringGrid(tasks: Task[]) {
+    const byPlant: Record<number, { name: string; days: Set<string> }> = {};
+    tasks.forEach(t => {
+      if (!t.plantId) return;
+      if (!byPlant[t.plantId]) byPlant[t.plantId] = { name: t.plantName ?? "Plant", days: new Set() };
+      byPlant[t.plantId].days.add(t.dueDate);
+    });
+    return Object.values(byPlant);
+  }
+
+  const wateringRows = buildWateringGrid(wateringTasks);
+  const nextWateringRows = buildWateringGrid(nextWaterTasks);
+  const cp = me?.climateProfile as ClimateProfile | undefined;
+
+  function seasonalIcon(type: string) {
+    const m: Record<string, string> = { protect: "🛡️", plant: "🌱", inspect: "🔍", harvest: "🌾", photo: "📸" };
+    return m[type] ?? "📅";
+  }
+
+  return (
+    <ScrollView showsVerticalScrollIndicator={false} contentContainerStyle={{ paddingHorizontal: 16, paddingTop: 16, paddingBottom: 16, gap: 24 }}>
+
+      {/* Week header */}
+      <Text style={{ fontSize: 18, fontFamily: "DMSans_600SemiBold", color: colors.forest }}>
+        {fmtDate(weekStart, { month: "short", day: "numeric" })} – {fmtDate(weekEnd, { month: "short", day: "numeric" })}
+      </Text>
+
+      {/* Watering */}
+      <View style={{ gap: 6 }}>
+        <View style={{ flexDirection: "row", alignItems: "center", justifyContent: "space-between" }}>
+          <View style={{ flexDirection: "row", alignItems: "center", gap: 6 }}>
+            <Text style={{ fontSize: 15 }}>💧</Text>
+            <Text style={{ fontSize: 10, fontFamily: "DMSans_600SemiBold", color: colors.sage, textTransform: "uppercase", letterSpacing: 0.8 }}>Watering</Text>
+          </View>
+          <Text style={{ fontSize: 10, color: colors.sage, fontFamily: "DMSans_400Regular" }}>
+            {wateringRows.length} plant{wateringRows.length !== 1 ? "s" : ""} this week
+          </Text>
+        </View>
+        {wateringRows.length > 0 ? (
+          <>
+            <Text style={{ fontSize: 12, color: colors.sage, fontFamily: "DMSans_400Regular", lineHeight: 18 }}>
+              {buildWateringSummary(wateringRows)}
+            </Text>
+            <Text style={{ fontSize: 11, color: colors.sage, fontFamily: "DMSans_400Regular", fontStyle: "italic" }}>
+              Check soil first — skip if still moist 5 cm down.
+            </Text>
+            <Pressable onPress={() => setShowWaterGrid(v => !v)}>
+              <Text style={{ fontSize: 12, color: colors.sage, fontFamily: "DMSans_400Regular", marginTop: 4 }}>
+                {showWaterGrid ? "Hide schedule ↑" : "Show watering schedule →"}
+              </Text>
+            </Pressable>
+            {showWaterGrid && <WateringGrid rows={wateringRows} days={weekDays} colors={colors} />}
+          </>
+        ) : (
+          <Text style={{ fontSize: 12, color: colors.sage, fontFamily: "DMSans_400Regular", fontStyle: "italic" }}>
+            No watering scheduled this week.
+          </Text>
+        )}
+      </View>
+
+      {/* Milestones */}
+      {milestoneTasks.length > 0 && (
+        <View style={{ gap: 6 }}>
+          <View style={{ flexDirection: "row", alignItems: "center", gap: 6 }}>
+            <Text style={{ fontSize: 15 }}>🌱</Text>
+            <Text style={{ fontSize: 10, fontFamily: "DMSans_600SemiBold", color: colors.sage, textTransform: "uppercase", letterSpacing: 0.8 }}>This week in your garden</Text>
+          </View>
+          {milestoneTasks.map((t, i) => (
+            <View key={i} style={[{ flexDirection: "row", alignItems: "flex-start", gap: 10, paddingVertical: 8 }, i < milestoneTasks.length - 1 ? { borderBottomWidth: 1, borderBottomColor: colors.border } : {}]}>
+              <Text style={{ fontSize: 18 }}>🌿</Text>
+              <Text style={{ flex: 1, fontSize: 13, color: colors.forest, fontFamily: "DMSans_400Regular", lineHeight: 19 }}>
+                {t.weekSummaryText ?? t.taskTitle}
+              </Text>
+              <Text style={{ fontSize: 10, color: colors.sage, fontFamily: "DMSans_400Regular", marginTop: 2 }}>
+                {t.dueDate === todayISO ? "Today" : fmtDate(new Date(t.dueDate + "T12:00:00"), { month: "short", day: "numeric" })}
+              </Text>
+            </View>
+          ))}
+        </View>
+      )}
+
+      {/* Feeding */}
+      {feedingTasks.length > 0 ? (
+        <View style={{ gap: 8 }}>
+          <View style={{ flexDirection: "row", alignItems: "center", justifyContent: "space-between" }}>
+            <View style={{ flexDirection: "row", alignItems: "center", gap: 6 }}>
+              <Text style={{ fontSize: 15 }}>🌿</Text>
+              <Text style={{ fontSize: 10, fontFamily: "DMSans_600SemiBold", color: colors.sage, textTransform: "uppercase", letterSpacing: 0.8 }}>Feeding</Text>
+            </View>
+            <Text style={{ fontSize: 10, color: colors.sage, fontFamily: "DMSans_400Regular" }}>
+              {feedingTasks.length} plant{feedingTasks.length !== 1 ? "s" : ""} this week
+            </Text>
+          </View>
+          {feedingTasks.map((t, i) => (
+            <View key={i} style={[styles.card, { borderColor: "#e0d8cc", backgroundColor: "#fff" }]}>
+              <View style={{ flexDirection: "row", alignItems: "center", justifyContent: "space-between", marginBottom: 2 }}>
+                <Text style={{ fontSize: 13, fontFamily: "DMSans_600SemiBold", color: colors.forest, flex: 1 }} numberOfLines={1}>{t.plantName}</Text>
+                <Text style={{ fontSize: 11, color: colors.sage, fontFamily: "DMSans_400Regular" }}>
+                  {fmtDate(new Date(t.dueDate + "T12:00:00"), { weekday: "long" })}
+                </Text>
+              </View>
+              <View style={{ flexDirection: "row", alignItems: "center", justifyContent: "space-between" }}>
+                <Text style={{ fontSize: 13, fontFamily: "DMSans_500Medium", color: colors.forest }} numberOfLines={1}>{t.taskTitle}</Text>
+                {t.npkNote ? (
+                  <View style={{ backgroundColor: "#fdf2dc", borderRadius: 20, paddingHorizontal: 8, paddingVertical: 2 }}>
+                    <Text style={{ fontSize: 9, fontFamily: "DMSans_600SemiBold", color: "#c97d1a" }}>
+                      {t.npkNote.replace(/NPK:\s?/, "")}
+                    </Text>
+                  </View>
+                ) : null}
+              </View>
+              {t.taskDetail ? (
+                <Text style={{ fontSize: 11, color: colors.sage, fontFamily: "DMSans_400Regular", marginTop: 4, lineHeight: 16 }} numberOfLines={2}>{t.taskDetail}</Text>
+              ) : null}
+            </View>
+          ))}
+        </View>
+      ) : (
+        <NextUpRow emoji="🌿" label="Feeding" task={nextUpFeeding} colors={colors} />
+      )}
+
+      {/* Pruning */}
+      {pruningTasks.length > 0 ? (
+        <View style={{ gap: 8 }}>
+          <View style={{ flexDirection: "row", alignItems: "center", justifyContent: "space-between" }}>
+            <View style={{ flexDirection: "row", alignItems: "center", gap: 6 }}>
+              <Text style={{ fontSize: 15 }}>✂️</Text>
+              <Text style={{ fontSize: 10, fontFamily: "DMSans_600SemiBold", color: colors.sage, textTransform: "uppercase", letterSpacing: 0.8 }}>Pruning & care</Text>
+            </View>
+            <Text style={{ fontSize: 10, color: colors.sage, fontFamily: "DMSans_400Regular" }}>
+              {pruningTasks.length} plant{pruningTasks.length !== 1 ? "s" : ""} this week
+            </Text>
+          </View>
+          {pruningTasks.map((t, i) => (
+            <View key={i} style={[styles.card, { borderColor: "#e0d8cc", backgroundColor: "#fff" }]}>
+              <View style={{ flexDirection: "row", alignItems: "center", justifyContent: "space-between", marginBottom: 2 }}>
+                <Text style={{ fontSize: 13, fontFamily: "DMSans_600SemiBold", color: colors.forest }} numberOfLines={1}>{t.plantName}</Text>
+                <Text style={{ fontSize: 10, color: colors.sage, fontFamily: "DMSans_400Regular" }}>
+                  {fmtDate(new Date(t.dueDate + "T12:00:00"), { weekday: "short", day: "numeric" })}
+                </Text>
+              </View>
+              <Text style={{ fontSize: 13, fontFamily: "DMSans_500Medium", color: colors.forest }}>{t.taskTitle}</Text>
+              {t.taskDetail ? (
+                <Text style={{ fontSize: 11, color: colors.sage, fontFamily: "DMSans_400Regular", marginTop: 4 }} numberOfLines={2}>{t.taskDetail}</Text>
+              ) : null}
+            </View>
+          ))}
+        </View>
+      ) : (
+        <NextUpRow emoji="✂️" label="Pruning & care" task={nextUpPruning} colors={colors} />
+      )}
+
+      {/* Seasonal tasks */}
+      {seasonalTasks.length > 0 && (
+        <View style={{ gap: 6 }}>
+          <View style={{ flexDirection: "row", alignItems: "center", gap: 6 }}>
+            <Text style={{ fontSize: 15 }}>📅</Text>
+            <Text style={{ fontSize: 10, fontFamily: "DMSans_600SemiBold", color: colors.sage, textTransform: "uppercase", letterSpacing: 0.8 }}>Seasonal tasks</Text>
+          </View>
+          {seasonalTasks.map((t, i) => (
+            <View key={i} style={[{ flexDirection: "row", alignItems: "center", gap: 10, paddingVertical: 8 }, i < seasonalTasks.length - 1 ? { borderBottomWidth: 1, borderBottomColor: colors.border } : {}]}>
+              <Text style={{ fontSize: 18 }}>{seasonalIcon(t.taskType)}</Text>
+              <View style={{ flex: 1 }}>
+                <Text style={{ fontSize: 13, color: colors.forest, fontFamily: "DMSans_400Regular" }}>{t.taskTitle}</Text>
+                {t.plantName ? <Text style={{ fontSize: 11, color: colors.sage, fontFamily: "DMSans_400Regular", marginTop: 1 }}>{t.plantName}</Text> : null}
+              </View>
+              <Text style={{ fontSize: 10, color: colors.sage, fontFamily: "DMSans_400Regular" }}>
+                {fmtDate(new Date(t.dueDate + "T12:00:00"), { weekday: "short", day: "numeric" })}
+              </Text>
+            </View>
+          ))}
+        </View>
+      )}
+
+      {/* Empty — season at a glance */}
+      {weekTasks.length === 0 && cp && (
+        <View style={[styles.card, { borderColor: colors.border }]}>
+          <Text style={{ fontSize: 15, fontFamily: "DMSans_600SemiBold", color: colors.forest, marginBottom: 10 }}>
+            Your growing season at a glance
+          </Text>
+          {formatMMDD(cp.lastFrostSafe ?? cp.lastFrost) ? (
+            <View style={{ flexDirection: "row", justifyContent: "space-between", paddingVertical: 3 }}>
+              <Text style={{ fontSize: 12, color: colors.sage, fontFamily: "DMSans_400Regular" }}>Safe to plant outdoors</Text>
+              <Text style={{ fontSize: 12, color: colors.forest, fontFamily: "DMSans_500Medium" }}>{formatMMDD(cp.lastFrostSafe ?? cp.lastFrost)}</Text>
+            </View>
+          ) : null}
+          {formatMMDD(cp.firstFrost) ? (
+            <View style={{ flexDirection: "row", justifyContent: "space-between", paddingVertical: 3 }}>
+              <Text style={{ fontSize: 12, color: colors.sage, fontFamily: "DMSans_400Regular" }}>First fall frost</Text>
+              <Text style={{ fontSize: 12, color: colors.forest, fontFamily: "DMSans_500Medium" }}>{formatMMDD(cp.firstFrost)}</Text>
+            </View>
+          ) : null}
+          {(cp.growingSeasonDays ?? 0) > 0 ? (
+            <View style={{ flexDirection: "row", justifyContent: "space-between", paddingVertical: 3 }}>
+              <Text style={{ fontSize: 12, color: colors.sage, fontFamily: "DMSans_400Regular" }}>Growing season</Text>
+              <Text style={{ fontSize: 12, color: colors.forest, fontFamily: "DMSans_500Medium" }}>{cp.growingSeasonDays} days</Text>
+            </View>
+          ) : null}
+          <Text style={{ fontSize: 11, color: colors.sage, fontFamily: "DMSans_400Regular", fontStyle: "italic", marginTop: 10 }}>
+            Your plants are all caught up this week 🌱
+          </Text>
+        </View>
+      )}
+
+      {/* Show next week */}
+      <View style={{ gap: 16 }}>
+        <Pressable onPress={() => setShowNext(v => !v)}>
+          <Text style={{ fontSize: 12, color: colors.sage, fontFamily: "DMSans_400Regular" }}>
+            {showNext ? "Hide next week ↑" : "Show next week →"}
+          </Text>
+        </Pressable>
+        {showNext && (
+          <View style={{ gap: 16 }}>
+            <Text style={{ fontSize: 11, fontFamily: "DMSans_600SemiBold", color: colors.sage, textTransform: "uppercase", letterSpacing: 0.7 }}>
+              {fmtDate(nextStart, { month: "short", day: "numeric" })} – {fmtDate(nextEnd, { month: "short", day: "numeric" })}
+            </Text>
+
+            {/* Watering next week */}
+            <View style={{ gap: 6 }}>
+              <View style={{ flexDirection: "row", alignItems: "center", gap: 6 }}>
+                <Text style={{ fontSize: 14 }}>💧</Text>
+                <Text style={{ fontSize: 10, fontFamily: "DMSans_600SemiBold", color: colors.sage, textTransform: "uppercase", letterSpacing: 0.8 }}>Watering</Text>
+                <Text style={{ fontSize: 10, color: colors.sage, fontFamily: "DMSans_400Regular" }}>· {nextWateringRows.length} plant{nextWateringRows.length !== 1 ? "s" : ""}</Text>
+              </View>
+              {nextWateringRows.length > 0 ? (
+                <>
+                  <Text style={{ fontSize: 12, color: colors.sage, fontFamily: "DMSans_400Regular" }}>
+                    {buildWateringSummary(nextWateringRows)}
+                  </Text>
+                  <Pressable onPress={() => setShowNextWaterGrid(v => !v)}>
+                    <Text style={{ fontSize: 12, color: colors.sage, fontFamily: "DMSans_400Regular", marginTop: 2 }}>
+                      {showNextWaterGrid ? "Hide schedule ↑" : "Show watering schedule →"}
+                    </Text>
+                  </Pressable>
+                  {showNextWaterGrid && <WateringGrid rows={nextWateringRows} days={nextWeekDays} colors={colors} />}
+                </>
+              ) : (
+                <Text style={{ fontSize: 12, color: colors.sage, fontFamily: "DMSans_400Regular", fontStyle: "italic" }}>No watering next week.</Text>
+              )}
+            </View>
+
+            {/* Other next-week tasks */}
+            {nextTasks.filter(t => t.taskType !== "watering").length > 0 ? (
+              <View style={{ gap: 6 }}>
+                {nextTasks.filter(t => t.taskType !== "watering").slice(0, 8).map((t, i) => (
+                  <View key={i} style={[styles.card, { borderColor: colors.border, flexDirection: "row", alignItems: "center", gap: 10 }]}>
+                    <Text style={{ fontSize: 14 }}>{taskEmoji(t.taskType)}</Text>
+                    <Text style={{ flex: 1, fontSize: 12, color: colors.forest, fontFamily: "DMSans_400Regular" }} numberOfLines={1}>
+                      {t.plantName} — {t.taskTitle}
+                    </Text>
+                    <Text style={{ fontSize: 10, color: colors.sage, fontFamily: "DMSans_400Regular" }}>
+                      {fmtDate(new Date(t.dueDate + "T12:00:00"), { weekday: "short", day: "numeric" })}
+                    </Text>
+                  </View>
+                ))}
+              </View>
+            ) : (
+              <View style={{ gap: 8 }}>
+                <NextUpRow emoji="🌿" label="Feeding" task={nextUpFeedingNext} colors={colors} />
+                <NextUpRow emoji="✂️" label="Pruning & care" task={nextUpPruningNext} colors={colors} />
+              </View>
+            )}
+          </View>
+        )}
+      </View>
+    </ScrollView>
+  );
+}
+
+// ── Calendar tab — month view ──────────────────────────────────────────────────
+
+function MonthView({ colors }: { colors: ReturnType<typeof useColors> }) {
+  const { data: plants = [] } = useListPlants({}, { query: { queryKey: getListPlantsQueryKey({}) } });
+  const today = todayStr();
+
+  type Entry = { plantId: number; plantName: string; photo: string | null; taskTitle: string; taskType: string; dueDate: string };
+  const entries: Entry[] = (plants as Plant[])
+    .filter(p => p.nextTask?.dueDate)
+    .map(p => ({
+      plantId: p.id,
+      plantName: p.nickname ?? p.commonName,
+      photo: p.displayPhotoUrl ?? null,
+      taskTitle: p.nextTask!.taskTitle,
+      taskType: p.nextTask!.taskType,
+      dueDate: p.nextTask!.dueDate,
+    }))
+    .sort((a, b) => a.dueDate.localeCompare(b.dueDate))
+    .slice(0, 20);
+
+  const groups = entries.reduce<Record<string, Entry[]>>((acc, e) => {
+    const key = e.dueDate === today ? "Today" : e.dueDate > today ? e.dueDate : "Overdue";
+    if (!acc[key]) acc[key] = [];
+    acc[key].push(e);
+    return acc;
+  }, {});
+
+  if (entries.length === 0) {
+    return (
+      <View style={{ flex: 1, alignItems: "center", justifyContent: "center", paddingVertical: 60, gap: 12 }}>
+        <View style={{ width: 56, height: 56, borderRadius: 28, backgroundColor: "#e4ede5", alignItems: "center", justifyContent: "center" }}>
+          <Text style={{ fontSize: 26 }}>📅</Text>
+        </View>
+        <Text style={{ fontSize: 13, color: colors.sage, fontFamily: "DMSans_400Regular", textAlign: "center", paddingHorizontal: 40 }}>
+          Add plants and generate care schedules to see upcoming tasks here.
+        </Text>
+      </View>
+    );
+  }
+
+  return (
+    <ScrollView showsVerticalScrollIndicator={false} contentContainerStyle={{ paddingHorizontal: 16, paddingTop: 12, paddingBottom: 16, gap: 16 }}>
+      {Object.entries(groups).map(([date, tasks]) => (
+        <View key={date} style={{ gap: 8 }}>
+          <Text style={{ fontSize: 10, fontFamily: "DMSans_600SemiBold", color: colors.sage, textTransform: "uppercase", letterSpacing: 0.8 }}>
+            {date === "Today" ? "Today" : date === "Overdue" ? "⚠ Overdue" : fmtDate(new Date(date + "T12:00:00"), { weekday: "short", day: "numeric", month: "short" })}
+          </Text>
+          {tasks.map((t, i) => (
+            <Pressable
+              key={i}
+              style={({ pressed }) => [styles.card, { borderColor: "#e0d8cc", backgroundColor: "#fff", flexDirection: "row", alignItems: "center", gap: 10, opacity: pressed ? 0.8 : 1 }]}
+              onPress={() => router.push(`/plant/${t.plantId}`)}
+            >
+              <View style={{ width: 36, height: 36, borderRadius: 8, overflow: "hidden", backgroundColor: "#e4ede5", alignItems: "center", justifyContent: "center" }}>
+                {t.photo ? <Image source={{ uri: t.photo }} style={{ width: 36, height: 36 }} contentFit="cover" /> : <Text style={{ fontSize: 18 }}>🌿</Text>}
+              </View>
+              <View style={{ flex: 1 }}>
+                <Text style={{ fontSize: 13, fontFamily: "DMSans_600SemiBold", color: colors.forest }} numberOfLines={1}>{t.plantName}</Text>
+                <View style={{ flexDirection: "row", alignItems: "center", gap: 4 }}>
+                  <Text style={{ fontSize: 11 }}>{taskEmoji(t.taskType)}</Text>
+                  <Text style={{ fontSize: 11, color: colors.sage, fontFamily: "DMSans_400Regular" }} numberOfLines={1}>{t.taskTitle}</Text>
+                </View>
+              </View>
+            </Pressable>
+          ))}
+        </View>
+      ))}
+    </ScrollView>
+  );
+}
+
+// ── Calendar outer (week/month toggle) ────────────────────────────────────────
+
+function CalendarTab({ colors }: { colors: ReturnType<typeof useColors> }) {
+  const [calView, setCalView] = useState<"week" | "month">("week");
+  return (
+    <View style={{ flex: 1 }}>
+      <View style={{ flexDirection: "row", gap: 8, paddingHorizontal: 16, paddingTop: 12, paddingBottom: 4 }}>
+        {(["week", "month"] as const).map(v => (
+          <Pressable
+            key={v}
+            onPress={() => setCalView(v)}
+            style={[styles.filterChip, calView === v ? { backgroundColor: colors.forest } : { borderWidth: 1, borderColor: colors.border }]}
+          >
+            <Text style={{ fontSize: 13, fontFamily: "DMSans_400Regular", color: calView === v ? "#f4ede0" : colors.sage }}>
+              {v === "week" ? "This week" : "Month"}
+            </Text>
+          </Pressable>
+        ))}
+      </View>
+      {calView === "week" ? <ThisWeekView colors={colors} /> : <MonthView colors={colors} />}
+    </View>
+  );
+}
+
+// ── Map tab ────────────────────────────────────────────────────────────────────
+
+function MapTab({ colors }: { colors: ReturnType<typeof useColors> }) {
+  return (
+    <View style={{ flex: 1, alignItems: "center", justifyContent: "center", paddingHorizontal: 32, gap: 12 }}>
+      <View style={{ width: 64, height: 64, borderRadius: 32, backgroundColor: colors.sageLight, alignItems: "center", justifyContent: "center" }}>
+        <Feather name="map" size={28} color={colors.sage} />
+      </View>
+      <Text style={{ fontSize: 18, fontFamily: "DMSans_600SemiBold", color: colors.forest, textAlign: "center" }}>Garden Map</Text>
+      <Text style={{ fontSize: 14, fontFamily: "DMSans_400Regular", color: colors.sage, textAlign: "center", lineHeight: 21 }}>
+        Open the web app to arrange plants visually on your garden map.
+      </Text>
+    </View>
+  );
+}
+
+// ── Shopping tab ───────────────────────────────────────────────────────────────
+
+function ShoppingTab({ colors }: { colors: ReturnType<typeof useColors> }) {
+  return (
+    <View style={{ flex: 1, alignItems: "center", justifyContent: "center", paddingHorizontal: 32, paddingVertical: 32, gap: 14 }}>
+      <View style={{ width: 64, height: 64, borderRadius: 32, backgroundColor: "#f5e8d5", alignItems: "center", justifyContent: "center" }}>
+        <Feather name="shopping-cart" size={28} color="#c4622d" />
+      </View>
+      <View style={{ alignItems: "center", gap: 6 }}>
+        <Text style={{ fontSize: 18, fontFamily: "DMSans_600SemiBold", color: colors.forest }}>Shopping List</Text>
+        <Text style={{ fontSize: 14, fontFamily: "DMSans_400Regular", color: colors.sage, textAlign: "center", lineHeight: 21 }}>
+          See exactly what fertilisers and supplies to buy for all your plants, sorted by urgency.
+        </Text>
+      </View>
+    </View>
+  );
+}
+
+// ── Main screen ────────────────────────────────────────────────────────────────
+
+export default function GardenScreen() {
+  const colors = useColors();
+  const insets = useSafeAreaInsets();
+  const [activeTab, setActiveTab] = useState<GardenTab>("Map");
+
+  const topPad = Platform.OS === "web" ? Math.max(insets.top, 67) : insets.top;
+  const bottomPad = Platform.OS === "web" ? Math.max(insets.bottom, 34) : insets.bottom;
+
+  return (
+    <View style={[styles.container, { backgroundColor: colors.background }]}>
+      {/* Header */}
+      <View style={[styles.header, { paddingTop: topPad + 16, borderBottomColor: colors.border }]}>
+        <Text style={[styles.headerTitle, { color: colors.forest }]}>Your Garden</Text>
+      </View>
+
+      {/* Sub-tabs */}
+      <ScrollView
+        horizontal
+        showsHorizontalScrollIndicator={false}
+        style={[styles.tabBar, { borderBottomColor: colors.border }]}
+        contentContainerStyle={{ paddingHorizontal: 4 }}
+      >
+        {GARDEN_TABS.map(tab => (
+          <Pressable
+            key={tab}
+            onPress={() => setActiveTab(tab)}
+            style={[styles.tabBtn, activeTab === tab ? { borderBottomWidth: 2, borderBottomColor: "#c4622d" } : {}]}
+          >
+            <Text style={[styles.tabBtnText, { color: activeTab === tab ? colors.forest : colors.sage, fontFamily: activeTab === tab ? "DMSans_600SemiBold" : "DMSans_400Regular" }]}>
+              {tab}
+            </Text>
+          </Pressable>
+        ))}
+      </ScrollView>
+
+      {/* Tab content */}
+      <View style={[styles.content, { paddingBottom: bottomPad + 80 }]}>
+        {activeTab === "Map"      && <MapTab colors={colors} />}
+        {activeTab === "List"     && <ListTab />}
+        {activeTab === "Calendar" && <CalendarTab colors={colors} />}
+        {activeTab === "Shopping" && <ShoppingTab colors={colors} />}
+      </View>
+    </View>
+  );
+}
+
+// ── Styles ─────────────────────────────────────────────────────────────────────
+
 const styles = StyleSheet.create({
-  container: {
-    flex: 1,
-  },
-  headerBar: {
+  container: { flex: 1 },
+  header: {
     paddingHorizontal: 20,
-    paddingBottom: 16,
-    flexDirection: "row",
-    alignItems: "flex-end",
-    justifyContent: "space-between",
+    paddingBottom: 14,
     borderBottomWidth: 1,
   },
   headerTitle: {
-    fontSize: 32,
+    fontSize: 28,
     fontFamily: "DMSans_700Bold",
-    letterSpacing: -1,
+    letterSpacing: -0.5,
   },
-  headerCount: {
-    fontSize: 14,
-    fontFamily: "DMSans_400Regular",
-    marginBottom: 4,
+  tabBar: {
+    borderBottomWidth: 1,
+    flexGrow: 0,
   },
-  listContent: {
+  tabBtn: {
     paddingHorizontal: 16,
-    paddingTop: 12,
-    gap: 10,
+    paddingVertical: 10,
   },
-  plantCard: {
-    flexDirection: "row",
-    alignItems: "center",
-    gap: 14,
-    padding: 14,
+  tabBtnText: {
+    fontSize: 13,
+  },
+  content: {
+    flex: 1,
+  },
+  // Grid card
+  gridCard: {
     borderRadius: 16,
     borderWidth: 1,
+    overflow: "hidden",
+    minHeight: 185,
   },
-  plantPhoto: {
-    width: 60,
-    height: 60,
-    borderRadius: 12,
-    alignItems: "center",
-    justifyContent: "center",
+  gridPhoto: {
+    width: "100%",
+    height: 120,
   },
-  plantInfo: {
-    flex: 1,
-    gap: 4,
-  },
-  plantName: {
-    fontSize: 16,
-    fontFamily: "DMSans_600SemiBold",
-  },
-  plantSub: {
-    fontSize: 13,
-    fontFamily: "DMSans_400Regular",
-    fontStyle: "italic",
-  },
-  plantMeta: {
-    flexDirection: "row",
-    flexWrap: "wrap",
-    gap: 6,
-    marginTop: 4,
-  },
-  metaBadge: {
-    flexDirection: "row",
-    alignItems: "center",
-    gap: 4,
+  locationBadge: {
+    position: "absolute",
+    top: 6,
+    right: 6,
     paddingHorizontal: 8,
-    paddingVertical: 3,
+    paddingVertical: 2,
     borderRadius: 20,
   },
-  metaBadgeText: {
-    fontSize: 11,
-    fontFamily: "DMSans_500Medium",
-  },
-  emptyState: {
-    flex: 1,
+  deleteIcon: {
+    position: "absolute",
+    top: 6,
+    left: 6,
+    width: 28,
+    height: 28,
+    borderRadius: 14,
+    backgroundColor: "rgba(255,255,255,0.85)",
     alignItems: "center",
     justifyContent: "center",
-    gap: 10,
-    paddingHorizontal: 40,
   },
-  emptyTitle: {
-    fontSize: 20,
+  cardName: {
+    fontSize: 13,
     fontFamily: "DMSans_600SemiBold",
   },
-  emptyText: {
-    fontSize: 15,
+  cardSci: {
+    fontSize: 11,
     fontFamily: "DMSans_400Regular",
-    textAlign: "center",
-    lineHeight: 22,
+    fontStyle: "italic",
+    marginTop: 2,
+  },
+  confirmBtn: {
+    paddingVertical: 8,
+    borderRadius: 12,
+    alignItems: "center",
+  },
+  // Filter chip
+  filterChip: {
+    paddingHorizontal: 14,
+    paddingVertical: 6,
+    borderRadius: 20,
+  },
+  // Info card
+  card: {
+    borderRadius: 12,
+    borderWidth: 1,
+    padding: 12,
+    backgroundColor: "#faf6ef",
   },
 });
