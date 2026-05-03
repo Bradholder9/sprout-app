@@ -8,6 +8,8 @@ import {
   useGenerateSchedule,
   useListPlants,
   getListPlantsQueryKey,
+  useGetMe,
+  getGetMeQueryKey,
 } from "@workspace/api-client-react";
 import type { ExtractedPlantData } from "@workspace/api-client-react";
 import { useQueryClient } from "@tanstack/react-query";
@@ -84,6 +86,7 @@ export default function AddPlant() {
   const { mutate: createPlant, isPending: creatingPlant } = useCreatePlant();
   const { mutate: generateSchedule } = useGenerateSchedule();
   const { data: plants } = useListPlants({}, { query: { queryKey: getListPlantsQueryKey({}) } });
+  const { data: me } = useGetMe({ query: { queryKey: getGetMeQueryKey() } });
 
   const handleTagPhoto = async (file: File) => {
     const compressed = await compressImage(file);
@@ -132,8 +135,7 @@ export default function AddPlant() {
   const handleConfirm = () => {
     if (!locationType || !commonName) return;
 
-    const freeLimit = !plants || plants.length < 5;
-    if (!freeLimit) {
+    if (!me?.isPremium && plants && plants.length >= 5) {
       setUpgradeOpen(true);
       return;
     }
@@ -171,9 +173,14 @@ export default function AddPlant() {
               },
             );
           },
-          onError: () => {
+          onError: (err: unknown) => {
             setGeneratingSchedule(false);
-            toast({ title: "Something went wrong — please try again.", variant: "destructive" });
+            const isUpgrade = (err as { data?: { upgradeRequired?: boolean } })?.data?.upgradeRequired;
+            if (isUpgrade) {
+              setUpgradeOpen(true);
+            } else {
+              toast({ title: "Something went wrong — please try again.", variant: "destructive" });
+            }
           },
         },
       );
