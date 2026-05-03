@@ -8,17 +8,20 @@ const router = Router();
 
 router.get("/tasks", requireAuth, async (req, res) => {
   const user = req.dbUser!;
-  const { date, plantId, completed, limit } = req.query;
+  const { date, plantId, completed, limit, dateFrom, dateTo } = req.query;
   const limitNum = limit ? parseInt(limit as string) : 50;
   const today = new Date().toISOString().split("T")[0];
+  const hasRange = !!(dateFrom || dateTo);
 
   const tasks = await db.query.tasksTable.findMany({
     where: and(
       eq(tasksTable.userId, user.id),
       plantId ? eq(tasksTable.plantId, parseInt(plantId as string)) : undefined,
       date ? lte(tasksTable.dueDate, date as string) : undefined,
+      dateFrom ? gte(tasksTable.dueDate, dateFrom as string) : undefined,
+      dateTo ? lte(tasksTable.dueDate, dateTo as string) : undefined,
       completed === "true" ? isNotNull(tasksTable.completedAt) : isNull(tasksTable.completedAt),
-      isNull(tasksTable.completedAt) && !date ? or(isNull(tasksTable.snoozedUntil), lte(tasksTable.snoozedUntil, today)) : undefined,
+      !hasRange && !date ? or(isNull(tasksTable.snoozedUntil), lte(tasksTable.snoozedUntil, today)) : undefined,
     ),
     orderBy: [asc(tasksTable.dueDate)],
     limit: limitNum,

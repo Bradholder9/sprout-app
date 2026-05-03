@@ -205,6 +205,8 @@ export const ListPlantsResponseItem = zod.object({
       plantName: zod.string().nullish(),
       plantLocationType: zod.string().nullish(),
       plantDisplayPhotoUrl: zod.string().nullish(),
+      isMilestone: zod.number().nullish(),
+      weekSummaryText: zod.string().nullish(),
       createdAt: zod.string(),
     })
     .nullish(),
@@ -301,6 +303,8 @@ export const GetPlantResponse = zod.object({
       plantName: zod.string().nullish(),
       plantLocationType: zod.string().nullish(),
       plantDisplayPhotoUrl: zod.string().nullish(),
+      isMilestone: zod.number().nullish(),
+      weekSummaryText: zod.string().nullish(),
       createdAt: zod.string(),
     })
     .nullish(),
@@ -374,6 +378,8 @@ export const UpdatePlantResponse = zod.object({
       plantName: zod.string().nullish(),
       plantLocationType: zod.string().nullish(),
       plantDisplayPhotoUrl: zod.string().nullish(),
+      isMilestone: zod.number().nullish(),
+      weekSummaryText: zod.string().nullish(),
       createdAt: zod.string(),
     })
     .nullish(),
@@ -442,6 +448,8 @@ export const GenerateScheduleResponse = zod.object({
       plantName: zod.string().nullish(),
       plantLocationType: zod.string().nullish(),
       plantDisplayPhotoUrl: zod.string().nullish(),
+      isMilestone: zod.number().nullish(),
+      weekSummaryText: zod.string().nullish(),
       createdAt: zod.string(),
     })
     .nullish(),
@@ -521,6 +529,8 @@ export const ListTasksQueryParams = zod.object({
   plantId: zod.coerce.number().optional(),
   completed: zod.coerce.boolean().optional(),
   limit: zod.coerce.number().default(listTasksQueryLimitDefault),
+  dateFrom: zod.coerce.string().optional(),
+  dateTo: zod.coerce.string().optional(),
 });
 
 export const ListTasksResponseItem = zod.object({
@@ -537,6 +547,8 @@ export const ListTasksResponseItem = zod.object({
   plantName: zod.string().nullish(),
   plantLocationType: zod.string().nullish(),
   plantDisplayPhotoUrl: zod.string().nullish(),
+  isMilestone: zod.number().nullish(),
+  weekSummaryText: zod.string().nullish(),
   createdAt: zod.string(),
 });
 export const ListTasksResponse = zod.array(ListTasksResponseItem);
@@ -563,6 +575,8 @@ export const CompleteTaskResponse = zod.object({
     plantName: zod.string().nullish(),
     plantLocationType: zod.string().nullish(),
     plantDisplayPhotoUrl: zod.string().nullish(),
+    isMilestone: zod.number().nullish(),
+    weekSummaryText: zod.string().nullish(),
     createdAt: zod.string(),
   }),
   streak: zod.object({
@@ -606,6 +620,8 @@ export const SnoozeTaskResponse = zod.object({
   plantName: zod.string().nullish(),
   plantLocationType: zod.string().nullish(),
   plantDisplayPhotoUrl: zod.string().nullish(),
+  isMilestone: zod.number().nullish(),
+  weekSummaryText: zod.string().nullish(),
   createdAt: zod.string(),
 });
 

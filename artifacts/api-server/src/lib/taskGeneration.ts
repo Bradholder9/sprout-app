@@ -22,12 +22,51 @@ function toDateStr(date: Date): string {
   return date.toISOString().split("T")[0];
 }
 
+function buildWateringTitle(waterNeeds?: string | null): string {
+  if (waterNeeds === "low") return "Check soil before watering";
+  if (waterNeeds === "high") return "Water today — high moisture needed";
+  return "Time to water";
+}
+
+function buildWateringDetail(schedule: PlantSchedule, _season: string): string | null {
+  const technique = schedule.watering?.technique;
+  const seasonalNotes = schedule.watering?.seasonal_notes;
+  let parts: string[] = [];
+  if (technique) parts.push(technique.split(".")[0] + ".");
+  if (seasonalNotes) parts.push(seasonalNotes.split(".")[0] + ".");
+  return parts.length > 0 ? parts.join(" ") : null;
+}
+
+function buildFertilizerTitle(phase: { npk?: string | null; product_type?: string }): string {
+  if (phase.npk) return `Feed with ${phase.npk}`;
+  if (phase.product_type) return `Feed — ${phase.product_type}`;
+  return "Time to fertilize";
+}
+
+function buildFertilizerDetail(phase: { amount_per_plant?: string | null; application_method?: string; rationale?: string }): string | null {
+  const parts: string[] = [];
+  if (phase.amount_per_plant) parts.push(`${phase.amount_per_plant} per plant.`);
+  if (phase.application_method) parts.push(phase.application_method.split(".")[0] + ".");
+  if (phase.rationale) parts.push(phase.rationale);
+  return parts.length > 0 ? parts.join(" ").trim() : null;
+}
+
+function buildWeekSummaryText(task: { description?: string; task?: string; frost_related?: boolean }, plantNickname: string, climateProfile?: ClimateProfile | null): string {
+  const desc = task.description ?? task.task ?? "";
+  if (task.frost_related && climateProfile?.firstFrost) {
+    return `${plantNickname} — ${desc}. First frost avg: ${climateProfile.firstFrost}.`;
+  }
+  return `${plantNickname} — ${desc}`;
+}
+
 export async function generateTasksForPlant(
   plantId: number,
   userId: number,
   schedule: PlantSchedule,
   climateProfile?: ClimateProfile | null,
-  locationType?: string | null
+  locationType?: string | null,
+  waterNeeds?: string | null,
+  plantNickname?: string | null
 ) {
   await db.delete(tasksTable).where(
     and(eq(tasksTable.plantId, plantId), eq(tasksTable.userId, userId))
@@ -37,8 +76,9 @@ export async function generateTasksForPlant(
   const ninetyDaysOut = addDays(today, 90);
   const season = getCurrentSeason(climateProfile);
   const tasksToInsert: (typeof tasksTable.$inferInsert)[] = [];
+  const nickname = plantNickname ?? "plant";
 
-  // Watering tasks — use new field names (with fallback to legacy aliases)
+  // Watering tasks
   const wateringDays: Record<string, number> = {
     spring: schedule.watering.spring_frequency_days ?? schedule.watering.spring_days ?? 7,
     summer: schedule.watering.summer_frequency_days ?? schedule.watering.summer_days ?? 5,
@@ -47,20 +87,21 @@ export async function generateTasksForPlant(
   };
 
   const waterFrequency = wateringDays[season] ?? wateringDays.summer ?? 7;
+  const wateringDetail = buildWateringDetail(schedule, season);
   let waterDate = new Date(today);
   while (waterDate <= ninetyDaysOut) {
     tasksToInsert.push({
       plantId,
       userId,
       taskType: "watering",
-      taskTitle: "Time to water",
-      taskDetail: schedule.watering.technique || schedule.watering.notes || null,
+      taskTitle: buildWateringTitle(waterNeeds),
+      taskDetail: wateringDetail,
       dueDate: toDateStr(waterDate),
     });
     waterDate = addDays(waterDate, waterFrequency);
   }
 
-  // Fertilizer tasks — use new months_start/months_end fields
+  // Fertilizer tasks
   if (schedule.fertilizer?.schedule?.length > 0) {
     for (const phase of schedule.fertilizer.schedule) {
       const startMonth = parseInt(String(phase.months_start ?? "1"), 10);
@@ -80,8 +121,8 @@ export async function generateTasksForPlant(
           plantId,
           userId,
           taskType: "fertilizing",
-          taskTitle: `Feed with ${phase.product_type ?? "fertilizer"}`,
-          taskDetail: `${phase.rationale ?? ""} ${phase.application_method ?? ""}`.trim(),
+          taskTitle: buildFertilizerTitle(phase),
+          taskDetail: buildFertilizerDetail(phase),
           npkNote: phase.npk ? `NPK: ${phase.npk}` : null,
           dueDate: toDateStr(fertDate),
         });
@@ -90,7 +131,7 @@ export async function generateTasksForPlant(
     }
   }
 
-  // Pruning tasks — use timing_months array
+  // Pruning tasks
   for (const pruning of schedule.pruning ?? []) {
     const timingMonths = pruning.timing_months ?? [];
     for (const monthStr of timingMonths) {
@@ -118,12 +159,15 @@ export async function generateTasksForPlant(
     if (isNaN(taskMonth)) continue;
     const taskDate = new Date(today.getFullYear(), taskMonth - 1, 1);
     if (taskDate >= today && taskDate <= ninetyDaysOut) {
+      const isMilestone = (task.priority === "critical" || task.priority === "high") ? 1 : 0;
       tasksToInsert.push({
         plantId,
         userId,
         taskType: "seasonal",
         taskTitle: task.task,
-        taskDetail: `${task.description ?? ""} (Priority: ${task.priority})`.trim(),
+        taskDetail: task.description ?? null,
+        isMilestone,
+        weekSummaryText: isMilestone ? buildWeekSummaryText(task, nickname, climateProfile) : null,
         dueDate: toDateStr(taskDate),
       });
     }
@@ -141,8 +185,10 @@ export async function generateTasksForPlant(
         plantId,
         userId,
         taskType: "frost_alert",
-        taskTitle: "Frost protection needed soon",
+        taskTitle: `⚠️ Frost risk — protect ${nickname}`,
         taskDetail: schedule.frost_action,
+        isMilestone: 1,
+        weekSummaryText: `${nickname} — ${schedule.frost_action}`,
         dueDate: toDateStr(alertDate),
       });
     }

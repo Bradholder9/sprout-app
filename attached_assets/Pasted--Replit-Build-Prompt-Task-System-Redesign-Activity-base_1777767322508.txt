@@ -1,0 +1,402 @@
+# Replit Build Prompt — Task System Redesign
+
+## Activity-based weekly view + plant-specific card copy
+
+This redesigns how tasks are presented throughout the app.
+The core shift: Bailey thinks in garden activities, not per-plant checklists.
+
+Two changes:
+
+1. Task cards — minimal by default, plant-specific detail on tap
+1. Weekly view — grouped by activity type, not by plant
+
+Do not change the underlying task data model or schedule generation.
+This is purely a presentation layer change.
+
+-----
+
+## CHANGE 1 — Task card redesign
+
+### Current (wrong)
+
+Each task card shows:
+
+- Task type icon
+- Plant name header (small, uppercase)
+- “Time to water” title (same for every watering task)
+- 2 lines of generic technique text
+- “More” link
+
+### New design — minimal by default, rich on tap
+
+**Collapsed state (default):**
+
+Card: white `#faf6ef`, 1px border `#e0d8cc`, 14px radius, 12px 14px padding.
+Height: approximately 56px — compact, scannable.
+No multi-line detail text visible by default.
+
+Layout: single horizontal row, flex, align-items centre, gap 12px.
+
+Left: task type icon in 36px rounded square (10px radius):
+💧 watering → `#ddf0f7` background
+🌿 fertilizing → `#fdf2dc` background
+✂️ pruning → `#e4ede5` background
+🌱 seasonal → `#e4ede5` background
+🛡️ protect → rgba(192,87,42,0.1) background
+
+Middle (flex 1):
+Plant name: DM Sans 500 11px `#7a9e7e` — e.g. “Oriental Poppy”
+Task label: DM Sans 500 14px `#1c3a28` — specific, not generic (see below)
+
+Right: completion circle 24px, 1.5px border `#b8d8ba`.
+On tap: fills forest, white checkmark, card slides up.
+
+The entire card (except the completion circle) is tappable to expand.
+
+**Expanded state (tap to open):**
+
+Card height expands smoothly (CSS max-height transition, 250ms ease).
+Below the title row, a detail section slides open:
+
+Detail text: DM Sans 400 13px `#7a9e7e`, line-height 1.6.
+This is plant-specific and generated from the schedule data — see below.
+
+Optional: “Added to shopping list” indicator if this task requires
+a product (e.g. fertilizer). Small sage pill: “🛒 10-10-10 on your list”
+
+Tap anywhere on expanded card (except completion circle) to collapse.
+
+-----
+
+## CHANGE 2 — Plant-specific task titles and detail text
+
+### The problem
+
+Every watering task says “Time to water” with the same generic technique.
+Bailey needs plant-specific, moment-aware language.
+
+### New task title format (stored in task_title field)
+
+The title must be specific to the plant and context, not generic.
+Update the task generator to build titles from schedule data:
+
+**Watering tasks:**
+
+```javascript
+function buildWateringTitle(plant, schedule, season) {
+  const waterNeeds = plant.water_needs; // low, medium, high
+  const technique = schedule.watering?.technique || '';
+
+  if (waterNeeds === 'low') {
+    return 'Check soil before watering';
+  }
+  if (waterNeeds === 'high') {
+    return 'Water today — high moisture needed';
+  }
+  // medium — most plants
+  return 'Time to water';
+  // Note: the plant name is already shown above the title
+  // so the title doesn't need to repeat it
+}
+```
+
+Actually — for watering, the plant name IS shown above the title in the
+card, so “Time to water” is acceptable as the title. The value comes
+from the DETAIL text being plant-specific, not the title.
+
+**Fertilizing tasks — title must be specific:**
+
+```javascript
+function buildFertilizerTitle(phase) {
+  const npk = phase.npk; // e.g. "10-10-10"
+  const product = phase.product_type; // e.g. "Balanced granular"
+
+  if (npk) return `Feed with ${npk}`;
+  if (product) return `Feed — ${product}`;
+  return 'Time to fertilize';
+}
+// Results: "Feed with 10-10-10" / "Feed with 5-10-10" / "Feed — slow-release"
+```
+
+**Pruning tasks:**
+
+```javascript
+function buildPruningTitle(pruneTask) {
+  return pruneTask.task; // Already specific: "Deadhead", "Hard cutback", "Pinch suckers"
+}
+```
+
+**Seasonal tasks — already specific by definition**
+
+**Protect tasks:**
+
+```javascript
+function buildProtectTitle(plant) {
+  return `⚠️ Frost risk — protect ${plant.nickname}`;
+}
+```
+
+### Detail text — plant-specific, generated at task creation
+
+When tasks are generated, compute a specific detail string from the
+schedule data and store it in task_detail. Do not use generic technique
+text for all plants.
+
+**Watering detail — pull from schedule.watering.technique + seasonal context:**
+
+```javascript
+function buildWateringDetail(plant, schedule, season, climate) {
+  const technique = schedule.watering?.technique;
+  const seasonalNote = schedule.watering?.seasonal_notes;
+  const freq = season === 'summer'
+    ? schedule.watering?.summer_frequency_days
+    : schedule.watering?.spring_frequency_days;
+
+  // Build a specific, useful sentence
+  let detail = technique
+    ? technique.split('.')[0] + '.' // First sentence of technique only
+    : 'Water deeply at the base.';
+
+  if (seasonalNote) {
+    detail += ' ' + seasonalNote.split('.')[0] + '.';
+  }
+
+  return detail;
+  // Example for Lavender:
+  // "Water at the base only — never overhead. Lavender is drought-tolerant;
+  //  check soil 5cm down and skip if still damp."
+
+  // Example for Oriental Poppy in bud:
+  // "Water deeply at the base. Consistent moisture now affects bloom size —
+  //  don't let soil dry completely while buds are forming."
+}
+```
+
+**Fertilizer detail — pull from phase rationale + application method:**
+
+```javascript
+function buildFertilizerDetail(phase) {
+  const method = phase.application_method;
+  const rationale = phase.rationale;
+  const amount = phase.amount_per_plant;
+
+  let detail = '';
+  if (amount) detail += `${amount} per plant. `;
+  if (method) detail += method.split('.')[0] + '. ';
+  if (rationale) detail += rationale;
+
+  return detail.trim();
+  // Example: "30g per plant. Scratch into soil around the drip line,
+  //  avoid the crown. Balanced NPK supports root establishment and stem strength."
+}
+```
+
+-----
+
+## CHANGE 3 — Weekly activity view (new screen/section)
+
+This is the most significant change. Replace the flat task list with
+an activity-grouped weekly summary that Bailey checks once and knows
+exactly what her week looks like.
+
+### Where it lives
+
+In the Garden tab, “Calendar” sub-tab. The current calendar shows a
+month grid with dots. Replace this entirely with:
+
+**Two sub-tabs inside Calendar:**
+
+- “This week” (default, shown first)
+- “Month” (the existing calendar grid, unchanged)
+
+### “This week” view layout
+
+Header: week range in Cormorant Garamond 500 18px forest
+e.g. “Apr 28 – May 4” with current day highlighted
+
+Below header: activity groups. Each group covers the full week.
+Groups appear only if there are relevant tasks — no empty groups.
+
+-----
+
+### Activity group: WATERING
+
+Header row: 💧 “Watering” DM Sans 600 12px forest + right-aligned
+“[N] plants this week” DM Sans 400 11px sage.
+
+Below: a compact plant-day grid showing which plants need water which days.
+
+```
+             Mon  Tue  Wed  Thu  Fri  Sat  Sun
+Lavender      ·         💧        💧
+Creeping T    ·    💧        💧
+Oriental P    ·    💧   💧
+```
+
+Each row: plant name (12px sage, left) + 7 day columns.
+Watering days: 💧 emoji or filled dot in water colour `#4a9ab5`.
+Empty days: nothing.
+Today’s column: slightly highlighted background.
+
+This grid tells Bailey at a glance: “Wednesday I need to water the
+poppy and lavender. Thursday just the thyme.” One view, full week picture.
+
+Below the grid: one-line tip if relevant.
+e.g. “Check soil first — recent rain may mean some plants can skip a day.”
+DM Sans 400 11px sage italic.
+
+-----
+
+### Activity group: FEEDING
+
+Header: 🌿 “Feeding” + “[N] plants need feeding this week”
+
+Each feeding task as a row:
+
+- Plant name: DM Sans 500 13px forest
+- When: DM Sans 400 11px sage “Wednesday” or “This week”
+- What: NPK badge (amber pill) e.g. “10-10-10”
+- How much: DM Sans 400 11px sage “30g per plant”
+
+Below: shopping nudge if product not yet checked off shopping list:
+“🛒 Need 10-10-10 fertilizer? It’s on your shopping list.”
+DM Sans 400 11px sage, tappable → opens Shopping tab.
+
+-----
+
+### Activity group: PRUNING & MAINTENANCE
+
+Header: ✂️ “Pruning & maintenance”
+
+Each task as a row:
+
+- Plant name + task: “Oriental Poppy — Deadhead spent flowers”
+- When: “This week” or specific day
+- Brief why: “Encourages a second flush of blooms” (from rationale field)
+
+-----
+
+### Activity group: THIS WEEK IN YOUR GARDEN
+
+This is the most valuable section for Bailey — garden-level events
+that aren’t per-plant tasks. Driven by seasonal_tasks with specific
+milestone or seasonal context.
+
+Header: 🌱 “This week in your garden”
+
+Examples of items that appear here:
+
+- “Tulip bulbs — lift and store before May 10 if foliage has died back”
+- “Safe planting window opens May 17 — start hardening off tomato seedlings now”
+- “Oriental Poppy entering dormancy — mark location before foliage disappears”
+- “First harvest possible for any edibles reaching maturity”
+
+These come from:
+
+1. seasonal_tasks with is_milestone = true or priority = ‘high’
+1. Climate data (safe planting date approaching, frost date approaching)
+1. Plant-specific seasonal notes from the schedule
+
+Layout: vertical list of items, each as a simple row:
+
+- Plant/garden icon (emoji)
+- Description: DM Sans 400 13px forest, 2 lines max
+- Date context: DM Sans 400 11px sage “Before May 10” / “This week” / “From May 17”
+
+This section is what makes Bailey feel like Sprout is genuinely managing
+her garden calendar, not just reminding her to water things.
+
+-----
+
+### Activity group: COMING UP NEXT WEEK
+
+Collapsed by default. “Show next week →” text link in sage at the bottom.
+Tapping expands a preview of next week’s activities in the same format.
+
+-----
+
+## CHANGE 4 — Home screen task section update
+
+The home screen “To do today” section keeps its max-3 card layout.
+With the new compact card design, 3 cards takes significantly less
+vertical space — Bailey sees more of her garden at a glance.
+
+Task cards on home screen:
+
+- Collapsed state by default (56px each)
+- 3 cards = approximately 200px total
+- Tapping expands inline
+- Completion circle on right
+
+Below the 3 tasks, the “+ 2 more tasks” link changes to:
+“See this week’s plan →” — DM Sans 400 12px sage, tappable.
+Navigates to Garden → Calendar → This week tab.
+
+This makes the weekly view discoverable naturally from the home screen.
+
+-----
+
+## Database changes needed
+
+### Add is_milestone flag to tasks table
+
+```sql
+ALTER TABLE tasks ADD COLUMN is_milestone INTEGER DEFAULT 0;
+ALTER TABLE tasks ADD COLUMN week_summary_text TEXT;
+-- week_summary_text: the "This week in your garden" description for this task
+```
+
+### Update task generator to populate new fields
+
+When generating seasonal_tasks from the schedule, check if the task
+has priority ‘critical’ or ‘high’ and if it’s a one-time event (not
+recurring). If so, set is_milestone = 1 and populate week_summary_text
+with a Bailey-readable description.
+
+```javascript
+function buildWeekSummaryText(task, plant, climate) {
+  // Generate a specific, garden-level description for milestone tasks
+  // e.g. "Lift and store tulip bulbs before foliage completely disappears"
+  // e.g. "Mark where Oriental Poppy is growing — it goes dormant this month"
+  // e.g. "Start hardening off any tomato seedlings — planting date approaching"
+
+  if (task.frost_related) {
+    return `${plant.nickname} — ${task.description}. ${climate.city} first frost average: ${climate.first_frost_avg}.`;
+  }
+  return `${plant.nickname} — ${task.description}`;
+}
+```
+
+-----
+
+## VERIFICATION CHECKLIST
+
+### Task cards
+
+- [ ] Collapsed card height ~56px — compact and scannable
+- [ ] Plant name and task label visible without expanding
+- [ ] No detail text visible in collapsed state
+- [ ] Tapping card (not circle) expands to show detail
+- [ ] Detail text is plant-specific (not same for all watering tasks)
+- [ ] Lavender detail mentions drought-tolerance and soil check
+- [ ] Poppy detail mentions technique specific to poppies
+- [ ] Fertilizer title shows NPK e.g. “Feed with 10-10-10”
+- [ ] Completion circle works — card slides up on complete
+
+### Weekly view
+
+- [ ] Calendar tab shows “This week” | “Month” sub-tabs
+- [ ] “This week” is default view
+- [ ] Watering section shows plant-day grid
+- [ ] Grid shows correct days for each plant’s frequency
+- [ ] Feeding section shows NPK badge and quantity
+- [ ] Shopping nudge appears if product needed
+- [ ] “This week in your garden” section shows milestone tasks
+- [ ] Items are garden-level descriptions not per-plant task names
+- [ ] “Coming up next week” is collapsed by default
+
+### Home screen
+
+- [ ] “See this week’s plan →” link below tasks navigates to weekly view
+- [ ] 3 compact task cards take less vertical space than before
+- [ ] Expanding a task on home screen works inline

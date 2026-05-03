@@ -13,6 +13,8 @@ export const tasksTable = pgTable("tasks", {
   dueDate: date("due_date").notNull(),
   completedAt: timestamp("completed_at"),
   snoozedUntil: date("snoozed_until"),
+  isMilestone: integer("is_milestone").default(0),
+  weekSummaryText: text("week_summary_text"),
   createdAt: timestamp("created_at").defaultNow().notNull(),
 });
 

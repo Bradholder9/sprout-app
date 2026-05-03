@@ -300,6 +300,16 @@ paths:
           schema:
             type: integer
             default: 50
+        - name: dateFrom
+          in: query
+          schema:
+            type: string
+            description: Filter tasks with dueDate >= dateFrom (YYYY-MM-DD)
+        - name: dateTo
+          in: query
+          schema:
+            type: string
+            description: Filter tasks with dueDate <= dateTo (YYYY-MM-DD)
       responses:
         "200":
           description: List of tasks
@@ -1058,6 +1068,12 @@ components:
           type: string
           nullable: true
         plantDisplayPhotoUrl:
+          type: string
+          nullable: true
+        isMilestone:
+          type: integer
+          nullable: true
+        weekSummaryText:
           type: string
           nullable: true
         createdAt:

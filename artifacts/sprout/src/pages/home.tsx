@@ -66,14 +66,22 @@ function cacheSummary(data: HomeSummary) {
 
 // ── Task icon ─────────────────────────────────────────────────────────────────
 
-function taskIcon(taskType: string) {
-  const base = "w-9 h-9 rounded-[10px] flex items-center justify-center shrink-0";
+function taskIconBg(taskType: string): string {
   switch (taskType) {
-    case "watering":    return <div className={`${base} bg-water-blue`}><Droplets size={18} className="text-[#4a9ab5]" /></div>;
-    case "fertilizing": return <div className={`${base} bg-amber-light`}><Sprout size={18} className="text-amber" /></div>;
-    case "pruning":     return <div className={`${base} bg-sage-light`}><Scissors size={18} className="text-forest" /></div>;
-    case "frost_alert": return <div className={`${base} bg-sage-light`}><Snowflake size={18} className="text-sage" /></div>;
-    default:            return <div className={`${base} bg-sage-light`}><Calendar size={18} className="text-sage" /></div>;
+    case "watering":    return "#ddf0f7";
+    case "fertilizing": return "#fdf2dc";
+    case "frost_alert": return "rgba(192,87,42,0.1)";
+    default:            return "#e4ede5";
+  }
+}
+
+function taskIconEl(taskType: string) {
+  switch (taskType) {
+    case "watering":    return <Droplets size={17} className="text-[#4a9ab5]" />;
+    case "fertilizing": return <Sprout size={17} className="text-amber" />;
+    case "pruning":     return <Scissors size={17} className="text-forest" />;
+    case "frost_alert": return <Snowflake size={17} style={{ color: "#c0572a" }} />;
+    default:            return <Calendar size={17} className="text-sage" />;
   }
 }
 
@@ -82,54 +90,49 @@ function taskIcon(taskType: string) {
 function TaskCard({ task, onComplete }: { task: Task; onComplete: (id: number) => void }) {
   const [completing, setCompleting] = useState(false);
   const [expanded, setExpanded] = useState(false);
-  const isFertilizer = task.taskType === "fertilizing";
-  const isOverdue = !task.completedAt && isBefore(parseISO(task.dueDate), startOfDay(new Date()));
 
   if (completing) return null;
+
   const detail = task.taskDetail ?? "";
-  const isLong = detail.length > 80;
+  const isOverdue = !task.completedAt && isBefore(parseISO(task.dueDate), startOfDay(new Date()));
 
   return (
     <div
-      className={`flex items-start gap-3 p-[14px] rounded-2xl border ${isFertilizer ? "bg-amber-light border-[#f0d5a0]" : "bg-parchment border-border-color"}`}
+      className="rounded-2xl border overflow-hidden"
+      style={{ background: "#faf6ef", borderColor: "#e0d8cc", borderRadius: 14 }}
       data-testid={`task-card-${task.id}`}
+      onClick={() => detail && setExpanded(e => !e)}
     >
-      {taskIcon(task.taskType)}
-      <div className="flex-1 min-w-0">
-        <div className="flex items-center gap-2 mb-0.5">
-          {task.plantDisplayPhotoUrl ? (
-            <img src={task.plantDisplayPhotoUrl} alt={task.plantName ?? ""} className="w-6 h-6 rounded-full object-cover shrink-0" />
-          ) : null}
-          <span className="font-sans font-medium text-[11px] text-sage uppercase tracking-wide truncate">{task.plantName}</span>
+      {/* Collapsed row — ~56px */}
+      <div className="flex items-center gap-3 px-3.5 py-3">
+        <div
+          className="w-9 h-9 rounded-[10px] flex items-center justify-center shrink-0"
+          style={{ background: taskIconBg(task.taskType) }}
+        >
+          {taskIconEl(task.taskType)}
         </div>
-        <p className={`font-sans font-medium text-sm leading-snug ${isOverdue ? "text-terracotta" : "text-forest"}`}>{task.taskTitle}</p>
-        {detail && (
-          <>
-            <p
-              className="font-sans text-[11px] text-sage mt-0.5 leading-snug"
-              style={!expanded && isLong ? { display: "-webkit-box", WebkitLineClamp: 2, WebkitBoxOrient: "vertical", overflow: "hidden" } : undefined}
-            >
-              {detail}
-            </p>
-            {isLong && (
-              <button onClick={() => setExpanded(e => !e)} className="font-sans text-[11px] text-sage mt-0.5 underline">
-                {expanded ? "Less" : "More"}
-              </button>
-            )}
-          </>
-        )}
-        {task.npkNote && (
-          <span className="inline-block mt-1 px-2 py-0.5 rounded-full bg-amber-light text-amber font-sans font-medium text-[10px]">{task.npkNote}</span>
-        )}
+        <div className="flex-1 min-w-0">
+          <p className="font-sans font-medium text-[11px] text-sage leading-none mb-0.5 truncate">{task.plantName}</p>
+          <p className={`font-sans font-medium text-[14px] leading-tight truncate ${isOverdue ? "text-terracotta" : "text-forest"}`}>{task.taskTitle}</p>
+        </div>
+        <button
+          className="shrink-0 w-6 h-6 rounded-full border-[1.5px] border-[#b8d8ba] flex items-center justify-center active:scale-90 transition-transform"
+          onClick={(e) => { e.stopPropagation(); setCompleting(true); onComplete(task.id); }}
+          aria-label="Complete task"
+          data-testid={`complete-task-${task.id}`}
+        >
+          <Check size={12} className="text-forest" />
+        </button>
       </div>
-      <button
-        className="shrink-0 w-[22px] h-[22px] rounded-full border-[1.5px] border-[#c4e2c4] flex items-center justify-center active:scale-90 transition-transform"
-        onClick={() => { setCompleting(true); onComplete(task.id); }}
-        aria-label="Complete task"
-        data-testid={`complete-task-${task.id}`}
-      >
-        <Check size={12} className="text-forest" />
-      </button>
+      {/* Expanded detail — slides open */}
+      <div style={{ maxHeight: expanded ? "200px" : "0px", overflow: "hidden", transition: "max-height 250ms ease" }}>
+        <div className="px-3.5 pb-3 pt-2.5 border-t border-[#e0d8cc]">
+          <p className="font-sans text-[13px] text-sage leading-relaxed">{detail}</p>
+          {task.npkNote && (
+            <span className="inline-block mt-1.5 px-2 py-0.5 rounded-full bg-amber-light text-amber font-sans font-medium text-[10px]">{task.npkNote}</span>
+          )}
+        </div>
+      </div>
     </div>
   );
 }
@@ -382,9 +385,22 @@ export default function Home() {
             {activeTasks.slice(0, 3).map(task => (
               <TaskCard key={task.id} task={task} onComplete={handleComplete} />
             ))}
-            {activeTasks.length > 3 && (
-              <p className="font-sans text-[12px] text-sage text-center py-1">+ {activeTasks.length - 3} more tasks</p>
-            )}
+            {activeTasks.length > 3 ? (
+              <button
+                onClick={() => navigate("/garden?tab=Calendar")}
+                className="font-sans text-[12px] text-sage text-center py-1 w-full active:opacity-70 transition-opacity"
+                data-testid="see-week-plan-link"
+              >
+                See this week's plan →
+              </button>
+            ) : activeTasks.length > 0 ? (
+              <button
+                onClick={() => navigate("/garden?tab=Calendar")}
+                className="font-sans text-[12px] text-sage text-center py-1 w-full active:opacity-70 transition-opacity"
+              >
+                See this week's plan →
+              </button>
+            ) : null}
           </div>
         )}
       </div>

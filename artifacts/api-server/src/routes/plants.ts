@@ -257,7 +257,7 @@ router.post("/plants/:plantId/duplicate", requireAuth, async (req, res) => {
       if (user.climateProfile) { try { climateProfile = JSON.parse(user.climateProfile); } catch {} }
       const schedule = JSON.parse(source.schedule);
       if (climateProfile) {
-        await generateTasksForPlant(duplicate.id, user.id, schedule, climateProfile, source.locationType);
+        await generateTasksForPlant(duplicate.id, user.id, schedule, climateProfile, source.locationType, source.waterNeeds, source.nickname ?? source.commonName);
       }
     } catch { /* non-fatal */ }
   }
@@ -320,7 +320,7 @@ router.post("/plants/:plantId/schedule", requireAuth, async (req, res) => {
       .where(eq(plantsTable.id, plantId))
       .returning();
 
-    await generateTasksForPlant(plantId, user.id, schedule, climateProfile, plant.locationType);
+    await generateTasksForPlant(plantId, user.id, schedule, climateProfile, plant.locationType, plant.waterNeeds, plant.nickname ?? plant.commonName);
 
     const nextTask = await getNextTask(updated.id, user.id);
     const displayPhotoUrl = computeDisplayPhoto(updated);

@@ -68,8 +68,8 @@ pnpm workspace monorepo using TypeScript. Sprout is a full-stack AI-powered plan
 
 - `/sign-in`, `/sign-up` — Clerk auth with branded appearance
 - `/onboarding` — 3-step: welcome, location/climate, preferences
-- `/home` — Rebuilt: day label, AI weekly summary, climate pill, sun strip (4 items), seasonal card, garden snapshot (3 plants + urgency dots), today's tasks (max 3), week bar strip
-- `/garden` — Plant grid with tabs: Plants (grid + filters), Map (links to /garden/map), Shop
+- `/home` — Rebuilt: day label, AI weekly summary, climate pill, sun strip (4 items), seasonal card, garden snapshot (3 plants + urgency dots), today's tasks (max 3, compact collapsed/expandable cards, "See this week's plan →" link), week bar strip
+- `/garden` — Plant grid with tabs: Plants (grid + filters), Map (links to /garden/map), Calendar (This week / Month sub-tabs; URL param `?tab=Calendar` auto-selects), Shop
 - `/garden/map` — Garden map with zones + drag-to-place plant dots + zone sun summary card + live sun arrow overlay on sketch canvas
 - `/shopping` — AI-generated shopping list sorted by urgency
 - `/add-plant` — 3-step: name, photo/tag (20+ fields extracted), details
@@ -100,7 +100,7 @@ All prefixed `/api/`:
 - `/plants` — GET list, POST create (5-plant free limit, 20+ fields)
 - `/plants/:id` — GET, PATCH, DELETE
 - `/plants/:id/schedule` — POST generate validated AI schedule (three-tier + QA)
-- `/tasks` — GET list (with `date` query param filter)
+- `/tasks` — GET list (with `date`, `dateFrom`, `dateTo`, `plantId`, `completed`, `limit` query params)
 - `/tasks/:id/complete`, `/tasks/:id/snooze` — POST
 - `/ai/climate` — POST generate climate profile
 - `/ai/extract-tag` — POST extract plant info from photo

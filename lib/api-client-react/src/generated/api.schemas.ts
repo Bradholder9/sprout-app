@@ -80,6 +80,8 @@ export interface Task {
   plantName?: string | null;
   plantLocationType?: string | null;
   plantDisplayPhotoUrl?: string | null;
+  isMilestone?: number | null;
+  weekSummaryText?: string | null;
   createdAt: string;
 }
 
@@ -329,6 +331,14 @@ export type ListTasksParams = {
   plantId?: number;
   completed?: boolean;
   limit?: number;
+  /**
+   * Filter tasks with dueDate >= dateFrom (YYYY-MM-DD)
+   */
+  dateFrom?: string;
+  /**
+   * Filter tasks with dueDate <= dateTo (YYYY-MM-DD)
+   */
+  dateTo?: string;
 };
 
 export type JoinWaitlist200 = {
